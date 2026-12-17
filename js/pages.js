@@ -477,7 +477,6 @@ const Pages = {
                     <div>
                         <span class="result-label">${tr('disease.prediction')}</span>
                         <h2 id="detectedDisease">--</h2>
-                        <p><span class="result-crop-label">${tr('disease.cropLabel')}:</span> <strong id="detectedCrop">--</strong></p>
                     </div>
                     <div class="confidence-box">
                         <span>${tr('disease.confidence')}</span>

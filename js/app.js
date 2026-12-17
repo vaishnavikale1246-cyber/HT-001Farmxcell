@@ -615,7 +615,6 @@ class ContentManager {
                 }
 
                 document.getElementById('detectedDisease').textContent = data.disease;
-                document.getElementById('detectedCrop').textContent = data.crop;
                 document.getElementById('diseaseConfidence').textContent = `${data.confidence.toFixed(1)}%`;
                 document.getElementById('confidenceBar').style.width = `${Math.min(data.confidence, 100)}%`;
 
