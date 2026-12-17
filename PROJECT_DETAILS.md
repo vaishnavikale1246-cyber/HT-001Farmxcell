@@ -197,6 +197,109 @@ translations, and manage administrator access through Flask CLI commands.
 Public registration cannot grant administrator privileges. The application
 limits administrator accounts to two through its management-command logic.
 
+### Administrator dashboard
+
+The administrator dashboard is available at `/dashboard` and is rendered from
+`templates/admin/dashboard.html`. Only a session with `role='admin'` can open
+the dashboard or use the analytics API. Non-admin requests to
+`/admin/api/analytics` receive an HTTP 403 response.
+
+The sidebar provides direct access to:
+
+- Dashboard and farmer analytics
+- Crop management
+- Fertilizer management
+- Government-loan management
+- Translation management
+- Administrator logout
+
+#### Analytics overview
+
+The analytics area reads actual PostgreSQL activity through
+`/admin/api/analytics`. It displays eight summary metrics:
+
+| Metric | Meaning |
+|---|---|
+| Total Farmers | Registered accounts whose role is `user` |
+| Total Crops | Crop records in PostgreSQL |
+| Total Fertilizers | Fertilizer records in PostgreSQL |
+| Total Loans | Loan/scheme records in PostgreSQL |
+| Crop Interests | Distinct farmer-and-crop interactions from crop or calendar views |
+| Disease Uploads | Successful AI disease analyses |
+| Fertilizer Interactions | Recorded fertilizer-information views |
+| Total Activities | All farmer actions matching the current filters |
+
+Administrators can filter analytics by:
+
+- Date range: all tracked activity, last 7 days, last 30 days, or current year
+- Crop
+- Predicted disease
+- Fertilizer
+- Activity type
+
+Tracked activity types currently include login, crop view, fertilizer view,
+disease upload, weather view, loan view, crop search, fertilizer search, and
+smart-calendar view. Filter changes reload the analytics from PostgreSQL, and
+the reset action returns all fields to the unfiltered view.
+
+#### Dashboard charts and insights
+
+The dashboard renders:
+
+- Crop-wise farmer interest
+- Disease-detection activity grouped by crop
+- Most frequently detected diseases
+- Fertilizer information interest
+- Monthly farmer activity over time
+- Highest and lowest recorded disease-prediction labels
+- Most-viewed fertilizer and fertilizer type
+
+Disease charts represent AgriHelper upload and prediction activity. They do
+not measure real-world disease prevalence and must not be interpreted as an
+epidemiological report.
+
+#### Dashboard tables
+
+The dashboard also displays:
+
+- **Top five crops:** crop views, disease uploads, and interested-farmer counts
+- **Recent farmer activity:** the latest 15 recorded events, including farmer,
+  activity label, related resource, and timestamp
+
+Analytics only include activity recorded after tracking was enabled; earlier
+usage cannot be reconstructed. API responses use `Cache-Control: no-store` so
+an administrator sees current database results rather than a cached report.
+
+#### Content-management tools
+
+The dashboard's quick actions open three main management modules:
+
+- **Manage Crops:** list, add, and remove crop records, including scientific
+  name, category, season, duration, soil, pH, temperature, rainfall, yield,
+  market price, and estimated profit.
+- **Manage Fertilizers:** list, add, and remove fertilizer records, including
+  type, nutrients, dosage, and description.
+- **Manage Loans:** list, add, and remove loan or government-scheme records,
+  including type, region, interest rate, maximum amount, eligibility, benefits,
+  and application details.
+
+The translation panel can create, update, publish, and delete reviewed Hindi
+and Marathi translations for crops, fertilizers, loans, calendar profiles,
+calendar activities, and calendar disease risks. Saving an existing
+entity/field/language combination updates it instead of creating a duplicate.
+
+#### Analytics initialization
+
+The additive analytics tables must be initialized once:
+
+```powershell
+python -m flask --app app init-analytics
+```
+
+If analytics storage has not been initialized, the API returns a service error
+with this setup instruction. Failures in analytics recording are designed not
+to block the farmer's main action, such as login or disease prediction.
+
 ## 6. System architecture
 
 ```text
