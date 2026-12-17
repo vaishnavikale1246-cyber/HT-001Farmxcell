@@ -9,6 +9,7 @@
           content="width=device-width, initial-scale=1.0">
 
     <title>Disease Detection Result - AgriHelper</title>
+    <link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
 
     <style>
 
@@ -49,8 +50,15 @@
         }
 
         .icon {
-            font-size: 55px;
             margin-bottom: 10px;
+        }
+
+        .icon img {
+            display: block;
+            width: 180px;
+            height: auto;
+            margin: 0 auto;
+            object-fit: contain;
         }
 
         h1 {
@@ -176,8 +184,7 @@
 
 <div class="container">
 
-    <div class="icon">🌿</div>
-+
+    <div class="icon"><img src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo"></div>
     <h1>Detection Result</h1>
 
     <p class="subtitle">
@@ -207,28 +214,39 @@
 
         <div class="recommendation">
 
-            <h3>🌱 Recommended Actions</h3>
+            <h3>Disease Information</h3>
+            <p>{{ result.description }}</p>
+
+            <h3 style="margin-top: 16px;">Symptoms to Check</h3>
 
             <ul>
+                {% for symptom in result.symptoms %}<li>{{ symptom }}</li>{% endfor %}
+            </ul>
 
-                <li>
-                    Remove severely infected leaves.
-                </li>
+            <h3 style="margin-top: 16px;">Fertilizer and Nutrient Management</h3>
+            <p><strong>{{ result.treatmentNotice }}</strong></p>
+            <p style="margin-top: 8px;">{{ result.nutrientDeficiency }}</p>
 
-                <li>
-                    Keep infected plants separated
-                    from healthy plants.
-                </li>
+            {% for fertilizer in result.fertilizers %}
+                {% if fertilizer.imageKey == 'npk' %}
+                    <img src="/static/images/fertilizers/npk-iffco.png" alt="{{ fertilizer.name }}" style="display:block;max-width:180px;max-height:180px;object-fit:contain;margin:14px auto;">
+                {% elif fertilizer.imageKey == 'zinc' %}
+                    <img src="/static/images/fertilizers/zinc-iffco.png" alt="{{ fertilizer.name }}" style="display:block;max-width:180px;max-height:180px;object-fit:contain;margin:14px auto;">
+                {% endif %}
+                <p><strong>{{ fertilizer.name }}</strong> — {{ fertilizer.type }}</p>
+                <p>{{ fertilizer.nutrients }}</p>
+                <p>{{ fertilizer.why }}</p>
+                <p>{{ fertilizer.application }}</p>
+            {% else %}
+                <p style="margin-top: 8px;">No disease-specific fertilizer is recommended.</p>
+            {% endfor %}
 
-                <li>
-                    Maintain proper field hygiene.
-                </li>
+            <h3 style="margin-top: 16px;">Application Guidance</h3>
+            <p>{{ result.applicationGuidance }}</p>
 
-                <li>
-                    Consult agricultural experts
-                    before applying pesticides.
-                </li>
-
+            <h3 style="margin-top: 16px;">Prevention and Recovery</h3>
+            <ul>
+                {% for action in result.prevention %}<li>{{ action }}</li>{% endfor %}
             </ul>
 
         </div>

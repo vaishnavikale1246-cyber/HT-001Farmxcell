@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AgriHelper Auth</title>
+<title data-i18n="meta.authTitle">AgriHelper Login</title>
+<link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{{ url_for('uploaded_css', filename='login.css') }}">
 </head>
 
@@ -12,6 +13,11 @@
 <div class="auth-container">
 
 <div class="auth-box">
+
+<div class="auth-brand">
+    <img src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo">
+    <strong>AgriHelper</strong>
+</div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
 {% if messages %}
@@ -63,10 +69,10 @@
 <input type="password" name="password" placeholder="Password" data-i18n-placeholder="auth.password" required>
 
 <label class="registration-language-label" for="registrationLanguage" data-i18n="auth.preferredLanguage">Preferred language</label>
-<select id="registrationLanguage" name="language" data-language-selector required>
-<option value="en">English</option>
-<option value="hi">हिन्दी</option>
-<option value="mr">मराठी</option>
+<select id="registrationLanguage" name="language" data-language-selector required aria-label="Choose language" data-i18n-aria-label="language.choose">
+<option value="en" data-i18n="language.english">English</option>
+<option value="hi" data-i18n="language.hindi">Hindi</option>
+<option value="mr" data-i18n="language.marathi">Marathi</option>
 </select>
 
 <p class="registration-note" data-i18n="auth.note">New accounts are registered as Users. Admin access is granted only by the project owner.</p>
@@ -106,6 +112,10 @@ loginTab.addEventListener('click', showLogin);
 registerTab.addEventListener('click', showRegister);
 document.getElementById('goRegister').addEventListener('click', showRegister);
 document.getElementById('goLogin').addEventListener('click', showLogin);
+
+if (new URLSearchParams(window.location.search).get('mode') === 'register') {
+    showRegister();
+}
 </script>
 
 </body>

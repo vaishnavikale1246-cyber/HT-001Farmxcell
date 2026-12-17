@@ -5,12 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="AgriHelper administration dashboard">
     <title>Admin Dashboard - AgriHelper</title>
+    <link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('uploaded_css', filename='admin.css') }}">
 </head>
 <body>
     <aside class="sidebar">
         <a class="sidebar-brand" href="{{ url_for('dashboard') }}">
-            <span class="brand-icon" aria-hidden="true">&#127807;</span>
+            <img class="admin-brand-logo" src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo">
             <span>AgriHelper</span>
         </a>
 

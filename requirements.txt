@@ -2,4 +2,5 @@ Flask
 numpy
 Pillow
 psycopg2-binary
+requests
 tensorflow

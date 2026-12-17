@@ -122,6 +122,16 @@ body {
     text-decoration: none;
 }
 
+.admin-brand-logo {
+    width: 72px;
+    height: 44px;
+    display: block;
+    flex: 0 0 auto;
+    object-fit: contain;
+    object-position: center;
+    border-radius: 6px;
+}
+
 .sidebar h2 {
     margin: 0 0 28px;
     padding: 0 10px;

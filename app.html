@@ -3,19 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AgriHelper - Smart Crop & Farming Assistant</title>
+    <title data-i18n="meta.dashboardTitle">AgriHelper - Smart Crop & Farming Assistant</title>
     <meta name="description" content="Comprehensive digital platform for farmers with crop information, fertilizer guidance, weather updates, and loan schemes.">
+    <link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="main.css">
 </head>
 <body>
     <!-- Navigation -->
     <nav class="navbar">
         <a href="#" data-route="home" class="logo">
-            🌿 AGRIHELPER
+            <img class="brand-logo-image" src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo">
+            <span>AGRIHELPER</span>
         </a>
         <div class="nav-links">
             <a href="#" data-route="home" class="active" data-i18n="nav.home">Home</a>
             <a href="#" data-route="crops" data-i18n="nav.crops">Crop Info</a>
+            <a href="#" data-route="market-prices" data-i18n="nav.marketPrices">Market Price</a>
             <a href="#" data-route="calendar" data-i18n="nav.calendar">Smart Calendar</a>
             <a href="#" data-route="disease" data-i18n="nav.disease">Disease Detection</a>
             <a href="#" data-route="fertilizer" data-i18n="nav.fertilizer">Fertilizer</a>
@@ -23,13 +26,13 @@
             <a href="#" data-route="weather" data-i18n="nav.weather">Weather</a>
             <label class="language-control">
                 <span class="language-control-label">Language</span>
-                <select id="languageSelector" data-language-selector aria-label="Choose language">
-                    <option value="en">English</option>
-                    <option value="hi">हिन्दी</option>
-                    <option value="mr">मराठी</option>
+                <select id="languageSelector" data-language-selector aria-label="Choose language" data-i18n-aria-label="language.choose">
+                    <option value="en" data-i18n="language.english">English</option>
+                    <option value="hi" data-i18n="language.hindi">Hindi</option>
+                    <option value="mr" data-i18n="language.marathi">Marathi</option>
                 </select>
             </label>
-            <a href="{{ url_for('home') }}" id="loginLink" data-i18n="nav.login">Login</a>
+            <a href="{{ url_for('auth_page', mode='login') }}" id="loginLink" data-i18n="nav.login">Login</a>
             <div id="userMenu" style="display: none;">
                 <span class="user-display">
                     👤 <span id="userName"></span>
@@ -43,6 +46,40 @@
     <main id="mainContent">
         <!-- Dynamic content will be loaded here -->
     </main>
+
+    <div id="languageWelcome" class="language-welcome" hidden>
+        <div class="language-welcome-backdrop"></div>
+        <section class="language-welcome-dialog" role="dialog" aria-modal="true" aria-labelledby="languageWelcomeTitle" aria-describedby="languageWelcomeMessage">
+            <img src="/static/images/agrihelper-logo.svg" alt="" class="language-welcome-logo" aria-hidden="true">
+            <h2 id="languageWelcomeTitle">Choose your language</h2>
+            <p id="languageWelcomeMessage">भाषा चुनें &nbsp;•&nbsp; भाषा निवडा</p>
+            <div class="language-welcome-options" aria-label="Choose language">
+                <button type="button" data-language-choice="en" lang="en">
+                    <strong>English</strong><span>Continue in English</span>
+                </button>
+                <button type="button" data-language-choice="hi" lang="hi">
+                    <strong>हिन्दी</strong><span>हिन्दी में जारी रखें</span>
+                </button>
+                <button type="button" data-language-choice="mr" lang="mr">
+                    <strong>मराठी</strong><span>मराठीत पुढे जा</span>
+                </button>
+            </div>
+        </section>
+    </div>
+
+    <div id="registrationGate" class="registration-gate" hidden>
+        <div class="registration-gate-backdrop" data-close-registration-gate></div>
+        <section class="registration-gate-dialog" role="dialog" aria-modal="true" aria-labelledby="registrationGateTitle" aria-describedby="registrationGateMessage">
+            <button class="registration-gate-close" type="button" data-close-registration-gate aria-label="Close">&times;</button>
+            <div class="registration-gate-icon" aria-hidden="true">&#128274;</div>
+            <h2 id="registrationGateTitle" data-i18n="gate.title">Register to access this feature</h2>
+            <p id="registrationGateMessage" data-i18n="gate.message">Create your free farmer account or log in to use all AgriHelper services.</p>
+            <div class="registration-gate-actions">
+                <a class="btn registration-gate-register" href="{{ url_for('auth_page', mode='register') }}" data-i18n="gate.register">Register now</a>
+                <a class="registration-gate-login" href="{{ url_for('auth_page', mode='login') }}" data-i18n="gate.login">Already registered? Log in</a>
+            </div>
+        </section>
+    </div>
 
     <!-- Footer -->
     <footer>
@@ -59,6 +96,7 @@
                 <h3 data-i18n="footer.resources">Resources</h3>
                 <ul>
                     <li><a href="#" data-route="crops" data-i18n="footer.cropDatabase">Crop Database</a></li>
+                    <li><a href="#" data-route="market-prices" data-i18n="footer.marketPrices">Daily Market Prices</a></li>
                     <li><a href="#" data-route="calendar" data-i18n="footer.calendar">Smart Calendar</a></li>
                     <li><a href="#" data-route="disease" data-i18n="footer.disease">Disease Detection</a></li>
                     <li><a href="#" data-route="fertilizer" data-i18n="footer.fertilizer">Fertilizer Guide</a></li>
@@ -92,13 +130,14 @@
             loggedIn: {{ (session.get('user') is not none) | tojson }},
             username: {{ session.get('user') | tojson }},
             role: {{ session.get('role') | tojson }},
-            language: {{ session.get('language', 'en') | tojson }}
+            language: {{ session.get('language') | tojson }}
         };
     </script>
     <script src="js/i18n.js"></script>
     <script src="js/pages.js"></script>
     <script src="js/weather.js"></script>
     <script src="js/calendar.js"></script>
+    <script src="js/market-prices.js"></script>
     <script src="js/app.js"></script>
 </body>
 </html>

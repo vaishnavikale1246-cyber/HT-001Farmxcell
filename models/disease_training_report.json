@@ -1,0 +1,32 @@
+{
+  "dataset": "PlantVillage raw/color",
+  "dataset_path": "data\\plantvillage-source\\raw\\color",
+  "class_count": 38,
+  "image_size": 160,
+  "batch_size": 32,
+  "head_epochs_requested": 1,
+  "fine_tune_epochs_requested": 0,
+  "history": {
+    "accuracy": [
+      0.8423027396202087
+    ],
+    "loss": [
+      0.5383931994438171
+    ],
+    "top3_accuracy": [
+      0.9454240202903748
+    ],
+    "val_accuracy": [
+      0.8748733997344971
+    ],
+    "val_loss": [
+      0.3910719156265259
+    ],
+    "val_top3_accuracy": [
+      0.9809409976005554
+    ],
+    "learning_rate": [
+      0.0010000000474974513
+    ]
+  }
+}

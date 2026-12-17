@@ -27,6 +27,24 @@ border-radius:10px;
 box-shadow:0 10px 25px rgba(0,0,0,0.2);
 }
 
+.auth-brand{
+display:flex;
+flex-direction:column;
+align-items:center;
+gap:8px;
+margin-bottom:20px;
+color:#176b3a;
+font-size:24px;
+}
+
+.auth-brand img{
+display:block;
+width:170px;
+height:auto;
+max-width:100%;
+object-fit:contain;
+}
+
 .auth-language-control{
 display:flex;
 justify-content:flex-end;

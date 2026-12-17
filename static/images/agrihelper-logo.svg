@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-labelledby="title desc">
+  <title id="title">AgriHelper</title>
+  <desc id="desc">Green leaves joined with agricultural technology circuit lines</desc>
+  <defs>
+    <linearGradient id="leafLarge" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0b7a20"/>
+      <stop offset="1" stop-color="#54b800"/>
+    </linearGradient>
+    <linearGradient id="leafSmall" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#006b20"/>
+      <stop offset="1" stop-color="#15921e"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="#004b23" stroke-width="31" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M561 88C292 31 79 233 72 506c-7 268 188 434 432 431"/>
+    <path d="M505 934V705"/>
+    <path d="M725 198v184l-74 73"/>
+    <circle cx="725" cy="151" r="42"/>
+    <path d="M839 316v93L718 525H628"/>
+    <circle cx="839" cy="270" r="42"/>
+    <path d="M602 597h191l74-74h55"/>
+    <circle cx="957" cy="523" r="35"/>
+    <path d="M592 704h207l72 72"/>
+    <circle cx="907" cy="812" r="35"/>
+    <path d="M579 894v-145l78-78"/>
+    <path d="M579 894v-72l79-79h80l52 52"/>
+    <circle cx="817" cy="822" r="35"/>
+  </g>
+  <path fill="url(#leafLarge)" d="M488 697C430 489 514 286 664 176c43 165 9 355-176 521Z"/>
+  <path fill="url(#leafSmall)" d="M480 754C310 747 195 636 191 442c171 48 266 151 289 312Z"/>
+  <path d="M500 904c-2-238 32-445 123-602M497 850c-49-149-136-255-250-342" fill="none" stroke="#004b23" stroke-width="21" stroke-linecap="round"/>
+</svg>

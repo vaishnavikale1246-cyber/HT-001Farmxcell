@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Maize Crop Details - AGRIHELPER</title>
+<link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
 
 <style>
 :root {
@@ -39,10 +40,20 @@ body {
 }
 
 .logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   font-weight: bold;
   color: var(--primary);
   text-decoration: none;
   font-size: 20px;
+}
+
+.logo img {
+  display: block;
+  width: 68px;
+  height: 40px;
+  object-fit: contain;
 }
 
 .nav-links a {
@@ -183,7 +194,7 @@ body {
 
 <!-- Navbar -->
 <nav class="navbar">
-  <a href="index.html" class="logo">🌿 AGRIHELPER</a>
+  <a href="index.html" class="logo"><img src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo"><span>AGRIHELPER</span></a>
   <div class="nav-links">
     <a href="index.html">Home</a>
     <a href="crop.html">Crop Info</a>

@@ -6,6 +6,7 @@ const weatherText = (key) => window.AgriI18n?.t(key) || key;
 const WeatherAPI = {
     baseUrl: 'https://api.open-meteo.com/v1',
     geocodingUrl: 'https://geocoding-api.open-meteo.com/v1',
+    reverseGeocodingUrl: 'https://api.bigdatacloud.net/data/reverse-geocode-client',
 
     // Get coordinates for a city
     async getCoordinates(city) {
@@ -48,8 +49,38 @@ const WeatherAPI = {
         }
     },
 
+    // Convert live browser GPS coordinates into a readable locality name.
+    async getLocationDetails(lat, lon) {
+        const language = window.AgriI18n?.current || 'en';
+        const response = await fetch(
+            `${this.reverseGeocodingUrl}?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=${encodeURIComponent(language)}`
+        );
+
+        if (!response.ok) {
+            throw new Error('Location name is not available');
+        }
+
+        const data = await response.json();
+        const locality = data.locality || data.localityName || '';
+        const city = data.city || locality;
+        const parts = [locality, data.city, data.principalSubdivision]
+            .map(part => String(part || '').trim())
+            .filter((part, index, values) => (
+                part && values.findIndex(value => value.toLowerCase() === part.toLowerCase()) === index
+            ));
+
+        if (!parts.length) {
+            throw new Error('Location name is not available');
+        }
+
+        return {
+            label: parts.join(', '),
+            city
+        };
+    },
+
     // Get weather by coordinates
-    async getWeatherByCoords(lat, lon, cityName = 'Your Location') {
+    async getWeatherByCoords(lat, lon, cityName = null) {
         try {
             const response = await fetch(
                 `${this.baseUrl}/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`
@@ -63,7 +94,7 @@ const WeatherAPI = {
             
             // Transform to our format
             return {
-                name: cityName,
+                name: cityName || weatherText('weather.currentLocation'),
                 main: {
                     temp: data.current.temperature_2m,
                     feels_like: data.current.apparent_temperature,
@@ -326,6 +357,109 @@ const WeatherUI = {
 
 // Weather Controller
 const WeatherController = {
+    locationWatchId: null,
+    latestPosition: null,
+    displayedPosition: null,
+    lastLocationRefresh: 0,
+    locationRefreshInProgress: false,
+    movementThresholdMetres: 750,
+    minimumRefreshInterval: 2 * 60 * 1000,
+
+    distanceBetween(first, second) {
+        const toRadians = value => value * Math.PI / 180;
+        const earthRadius = 6371000;
+        const lat1 = toRadians(first.latitude);
+        const lat2 = toRadians(second.latitude);
+        const deltaLat = toRadians(second.latitude - first.latitude);
+        const deltaLon = toRadians(second.longitude - first.longitude);
+        const calculation = Math.sin(deltaLat / 2) ** 2
+            + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
+
+        return earthRadius * 2 * Math.atan2(Math.sqrt(calculation), Math.sqrt(1 - calculation));
+    },
+
+    async handleLocationUpdate(position, forceRefresh = false) {
+        const coords = position?.coords;
+        if (!coords || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) return;
+
+        this.latestPosition = position;
+
+        // Keep tracking throughout the logged-in dashboard, but only call the
+        // weather services while their page is currently visible.
+        if (!document.getElementById('weatherContent')) return;
+
+        const movedDistance = this.displayedPosition
+            ? this.distanceBetween(this.displayedPosition.coords, coords)
+            : Infinity;
+        const accuracyThreshold = Math.max(
+            this.movementThresholdMetres,
+            Number(coords.accuracy) || 0,
+            Number(this.displayedPosition?.coords?.accuracy) || 0
+        );
+        const refreshAllowed = Date.now() - this.lastLocationRefresh >= this.minimumRefreshInterval;
+
+        if (!forceRefresh && (movedDistance < accuracyThreshold || !refreshAllowed)) return;
+        if (this.locationRefreshInProgress) return;
+
+        this.locationRefreshInProgress = true;
+        try {
+            const loaded = await this.loadWeatherByCoords(coords.latitude, coords.longitude);
+            if (loaded) {
+                this.displayedPosition = position;
+                this.lastLocationRefresh = Date.now();
+            }
+        } finally {
+            this.locationRefreshInProgress = false;
+        }
+    },
+
+    startLocationTracking({ notifyOnError = false } = {}) {
+        if (!navigator.geolocation) {
+            if (notifyOnError) alert(weatherText('weather.locationUnsupported'));
+            return;
+        }
+
+        if (this.locationWatchId !== null) {
+            if (this.latestPosition && document.getElementById('weatherContent')) {
+                this.handleLocationUpdate(this.latestPosition, true);
+            }
+            return;
+        }
+
+        if (document.getElementById('weatherContent')) {
+            WeatherUI.showLoading();
+        }
+
+        this.locationWatchId = navigator.geolocation.watchPosition(
+            position => this.handleLocationUpdate(position),
+            error => {
+                console.error('Geolocation error:', error);
+                this.stopLocationTracking();
+
+                if (notifyOnError) {
+                    alert(weatherText('weather.locationFailed'));
+                }
+
+                if (document.getElementById('weatherContent')) {
+                    const lastCity = localStorage.getItem('lastWeatherCity') || 'Delhi';
+                    this.loadWeather(lastCity);
+                }
+            },
+            {
+                enableHighAccuracy: true,
+                timeout: 20000,
+                maximumAge: 0
+            }
+        );
+    },
+
+    stopLocationTracking() {
+        if (this.locationWatchId !== null && navigator.geolocation) {
+            navigator.geolocation.clearWatch(this.locationWatchId);
+        }
+        this.locationWatchId = null;
+    },
+
     // Load weather for a city
     async loadWeather(city) {
         WeatherUI.showLoading();
@@ -360,8 +494,21 @@ const WeatherController = {
         WeatherUI.showLoading();
 
         try {
+            let location = {
+                label: weatherText('weather.currentLocation'),
+                city: ''
+            };
+
+            try {
+                location = await WeatherAPI.getLocationDetails(lat, lon);
+            } catch (locationError) {
+                // Weather can still be loaded accurately from GPS coordinates
+                // if the human-readable place-name service is unavailable.
+                console.warn('Reverse geocoding failed:', locationError);
+            }
+
             const [currentWeather, forecast] = await Promise.all([
-                WeatherAPI.getWeatherByCoords(lat, lon),
+                WeatherAPI.getWeatherByCoords(lat, lon, location.label),
                 WeatherAPI.getForecastByCoords(lat, lon)
             ]);
 
@@ -373,42 +520,43 @@ const WeatherController = {
 
             WeatherUI.showContent();
 
-            // Save city name
-            localStorage.setItem('lastWeatherCity', currentWeather.name);
+            const locationInput = document.getElementById('weatherLocation');
+            if (locationInput && location.city) {
+                locationInput.value = location.city;
+            }
+
+            // Keep a real, searchable city name for the weather/calendar pages.
+            if (location.city) {
+                localStorage.setItem('lastWeatherCity', location.city);
+            }
+            return true;
         } catch (error) {
             console.error('Error loading weather:', error);
             WeatherUI.showError();
+            return false;
         }
     },
 
-    // Get user's current location
+    // Refresh immediately from the newest live location.
     getCurrentLocation() {
-        if (navigator.geolocation) {
-            WeatherUI.showLoading();
-            
-            navigator.geolocation.getCurrentPosition(
-                (position) => {
-                    this.loadWeatherByCoords(
-                        position.coords.latitude,
-                        position.coords.longitude
-                    );
-                },
-                (error) => {
-                    console.error('Geolocation error:', error);
-                    alert(weatherText('weather.locationFailed'));
-                    WeatherUI.showContent();
-                }
-            );
-        } else {
-            alert(weatherText('weather.locationUnsupported'));
+        if (this.latestPosition) {
+            this.handleLocationUpdate(this.latestPosition, true);
         }
+        this.startLocationTracking({ notifyOnError: true });
     },
 
     // Initialize weather page
     init() {
-        // Load last searched city or default to Delhi
-        const lastCity = localStorage.getItem('lastWeatherCity') || 'Delhi';
-        this.loadWeather(lastCity);
+        WeatherUI.showLoading();
+
+        if (this.latestPosition) {
+            this.handleLocationUpdate(this.latestPosition, true);
+            return;
+        }
+
+        // Live location is preferred. If permission is unavailable, the watch
+        // error callback loads the last searched city (or Delhi as a fallback).
+        this.startLocationTracking();
     }
 };
 

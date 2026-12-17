@@ -1,10 +1,14 @@
 from flask import Flask, render_template, request, redirect, session, jsonify, send_from_directory, flash, url_for
+from collections import Counter, defaultdict
 import psycopg2
 import click
+import gzip
 import hmac
 import os
 from pathlib import Path
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+import threading
+import time
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
@@ -22,15 +26,48 @@ from translation_service import (
     normalize_language,
 )
 from fertilizer_translation_seed import seed_fertilizer_translations
+from fertilizer_images import fertilizer_image_key
+from disease_guidance import build_disease_guidance
+from disease_model_runtime import disease_model_status, start_disease_model_warmup
 from crop_translation_seed import seed_crop_translations
 from loan_translation_seed import seed_loan_translations
+from market_price_service import (
+    MarketPriceError,
+    fetch_agmarknet_market_history_day,
+    get_market_prices,
+    list_market_price_history_dates,
+    load_market_price_history,
+    load_market_price_history_date,
+    load_market_price_month_crops,
+    load_market_price_month_records,
+    merge_market_price_history,
+    refresh_market_prices,
+    sync_market_price_history,
+    sync_market_price_history_if_date_missing,
+)
+from market_price_translation import (
+    canonical_market_committee,
+    canonical_market_crop,
+    localize_market_committee_name,
+    localize_market_crop_name,
+    localize_market_payload,
+    localize_market_unit,
+    market_crop_aliases,
+)
 
 app = Flask(__name__, template_folder='.')
 app.secret_key = os.environ.get('SECRET_KEY', 'secret123')
 app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.permanent_session_lifetime = timedelta(days=30)
+app.config['SESSION_REFRESH_EACH_REQUEST'] = True
+app.permanent_session_lifetime = timedelta(
+    days=max(1, int(os.environ.get('SESSION_LIFETIME_DAYS', '3650')))
+)
+
+# TensorFlow import, model loading, and graph tracing happen in the background
+# as soon as this Flask worker starts. Warm predictions are normally sub-second.
+start_disease_model_warmup()
 
 BASE_DIR = Path(__file__).resolve().parent
 ALLOWED_IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp'}
@@ -48,6 +85,15 @@ DATABASE_CONFIG = {
 }
 
 
+def create_database_connection():
+    """Create an independent PostgreSQL connection for a worker or request."""
+    return (
+        psycopg2.connect(DATABASE_URL, connect_timeout=5)
+        if DATABASE_URL
+        else psycopg2.connect(**DATABASE_CONFIG)
+    )
+
+
 class LazyDatabaseConnection:
     """Connect only when a database-backed route is actually requested."""
 
@@ -56,11 +102,7 @@ class LazyDatabaseConnection:
 
     def get(self):
         if self.connection is None or self.connection.closed:
-            self.connection = (
-                psycopg2.connect(DATABASE_URL, connect_timeout=5)
-                if DATABASE_URL
-                else psycopg2.connect(**DATABASE_CONFIG)
-            )
+            self.connection = create_database_connection()
         return self.connection
 
     def cursor(self):
@@ -74,6 +116,79 @@ class LazyDatabaseConnection:
 
 
 conn = LazyDatabaseConnection()
+
+_market_history_worker_lock = threading.Lock()
+_market_history_worker_started = False
+
+
+def _market_history_worker():
+    """Refresh MSAMB and persist it periodically using a dedicated DB session."""
+    initial_delay = max(1, int(os.environ.get('MARKET_PRICE_HISTORY_INITIAL_DELAY', '30')))
+    interval = max(300, int(os.environ.get('MARKET_PRICE_HISTORY_SYNC_SECONDS', '3600')))
+    time.sleep(initial_delay)
+
+    while True:
+        database = None
+        lock_cursor = None
+        lock_acquired = False
+        try:
+            database = create_database_connection()
+            lock_cursor = database.cursor()
+            lock_cursor.execute(
+                'SELECT pg_try_advisory_lock(%s)',
+                (186504272,),
+            )
+            lock_acquired = bool(lock_cursor.fetchone()[0])
+            database.commit()
+
+            if lock_acquired:
+                try:
+                    payload = refresh_market_prices()
+                except MarketPriceError:
+                    payload = get_market_prices()
+                stored = sync_market_price_history(database, payload, force=True)
+                app.logger.info('Stored %s MSAMB market-price rows in PostgreSQL.', stored)
+        except Exception:
+            if database is not None:
+                database.rollback()
+            app.logger.exception('Scheduled MSAMB market-price history sync failed')
+        finally:
+            if lock_acquired and lock_cursor is not None:
+                try:
+                    lock_cursor.execute(
+                        'SELECT pg_advisory_unlock(%s)',
+                        (186504272,),
+                    )
+                    database.commit()
+                except psycopg2.Error:
+                    database.rollback()
+            if lock_cursor is not None:
+                lock_cursor.close()
+            if database is not None:
+                database.close()
+
+        time.sleep(interval)
+
+
+def start_market_price_history_worker():
+    """Start one daemon sync loop per Flask process unless explicitly disabled."""
+    global _market_history_worker_started
+    enabled = os.environ.get('MARKET_PRICE_HISTORY_BACKGROUND_SYNC', '1').strip().lower()
+    if enabled in {'0', 'false', 'no', 'off'}:
+        return
+
+    with _market_history_worker_lock:
+        if _market_history_worker_started:
+            return
+        _market_history_worker_started = True
+        threading.Thread(
+            target=_market_history_worker,
+            name='msamb-market-price-history',
+            daemon=True,
+        ).start()
+
+
+start_market_price_history_worker()
 
 
 @app.cli.command('check-db')
@@ -99,8 +214,9 @@ def check_database_connection():
 
 
 def selected_language():
-    """Return the authenticated preference, with a safe English fallback."""
-    return normalize_language(session.get('language'))
+    """Return the requested or authenticated preference with an English fallback."""
+    requested = request.args.get('language')
+    return normalize_language(requested or session.get('language'))
 
 
 AUTH_MESSAGES = {
@@ -172,17 +288,26 @@ def current_user_id():
 # ================= HOME =================
 @app.route('/')
 def home():
-    return render_template("login.html")
+    if session.get('role') == 'admin':
+        return redirect(url_for('dashboard'))
+    return render_template('app.html')
+
+
+@app.route('/auth')
+def auth_page():
+    if session.get('role') == 'user':
+        return redirect(url_for('user_dashboard'))
+    if session.get('role') == 'admin':
+        return redirect(url_for('dashboard'))
+    return render_template('login.html')
 
 
 # Serve the SPA dashboard and its root-level assets through Flask.
 @app.route('/app.html')
 def app_dashboard():
-    if session.get('role') == 'user':
-        return render_template('app.html')
     if session.get('role') == 'admin':
         return redirect(url_for('dashboard'))
-    return redirect(url_for('home'))
+    return render_template('app.html')
 
 
 @app.route('/main.css')
@@ -208,16 +333,16 @@ def register():
     raw_language = request.form.get('language', '').strip().lower()
     if raw_language not in SUPPORTED_LANGUAGES:
         flash(auth_message('select_language', raw_language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='register'))
     language = raw_language
 
     if not name or not email or not password:
         flash(auth_message('complete_fields', language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='register'))
 
     if len(password) < 8:
         flash(auth_message('password_length', language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='register'))
 
     # Public registration never grants administrative privileges.
     role = 'user'
@@ -236,15 +361,15 @@ def register():
     except psycopg2.IntegrityError:
         conn.rollback()
         flash(auth_message('duplicate', language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='register'))
     except psycopg2.Error:
         conn.rollback()
         app.logger.exception('Registration could not be completed')
         flash(auth_message('register_unavailable', language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='register'))
 
     flash(auth_message('register_success', language), 'success')
-    return redirect(url_for('home'))
+    return redirect(url_for('auth_page', mode='login'))
 
 
 def password_matches(stored_password, submitted_password):
@@ -263,7 +388,7 @@ def login():
 
     if selected_role not in {'admin', 'user'}:
         flash(auth_message('select_role', login_language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='login'))
 
     try:
         cur = conn.cursor()
@@ -279,7 +404,7 @@ def login():
         conn.rollback()
         app.logger.exception('Login lookup failed')
         flash(auth_message('login_unavailable', login_language), 'error')
-        return redirect(url_for('home'))
+        return redirect(url_for('auth_page', mode='login'))
 
     if user and password_matches(user[2], password):
         session.clear()
@@ -312,7 +437,7 @@ def login():
         return redirect(url_for('user_dashboard'))
 
     flash(auth_message('invalid_credentials', login_language), 'error')
-    return redirect(url_for('home'))
+    return redirect(url_for('auth_page', mode='login'))
 
 
 # Admin access is granted only by the project owner from the Flask CLI.
@@ -474,12 +599,35 @@ def update_language():
 
 
 # ================= DISEASE DETECTION =================
+@app.route('/api/disease-model-status')
+def disease_model_readiness():
+    if session.get('role') not in {'user', 'admin'}:
+        return jsonify({'error': 'Please log in before using disease detection.'}), 401
+    response = jsonify(disease_model_status())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 DISEASE_TEXT = {
     'hi': {
         'healthy': 'स्वस्थ पत्ती',
+        'crop.Apple': 'सेब', 'crop.Blueberry': 'ब्लूबेरी',
+        'crop.Cherry (including sour)': 'चेरी (खट्टी चेरी सहित)',
+        'crop.Corn (maize)': 'मक्का', 'crop.Grape': 'अंगूर',
+        'crop.Orange': 'संतरा', 'crop.Peach': 'आड़ू',
+        'crop.Pepper, bell': 'शिमला मिर्च',
         'crop.Potato': 'आलू', 'crop.Raspberry': 'रास्पबेरी',
         'crop.Soybean': 'सोयाबीन', 'crop.Squash': 'स्क्वैश',
         'crop.Strawberry': 'स्ट्रॉबेरी', 'crop.Tomato': 'टमाटर',
+        'condition.Apple scab': 'सेब स्कैब रोग',
+        'condition.Black rot': 'काला सड़न',
+        'condition.Cedar apple rust': 'देवदार-सेब रतुआ',
+        'condition.Cercospora leaf spot Gray leaf spot': 'सर्कोस्पोरा धूसर पत्ती धब्बा',
+        'condition.Common rust': 'सामान्य रतुआ',
+        'condition.Northern Leaf Blight': 'उत्तरी पत्ती झुलसा',
+        'condition.Esca (Black Measles)': 'एस्का (काला खसरा)',
+        'condition.Leaf blight (Isariopsis Leaf Spot)': 'पत्ती झुलसा (इसारियोप्सिस पत्ती धब्बा)',
+        'condition.Haunglongbing (Citrus greening)': 'हुआंगलोंगबिंग (साइट्रस ग्रीनिंग)',
         'condition.Early blight': 'अगेती झुलसा', 'condition.Late blight': 'पछेती झुलसा',
         'condition.Powdery mildew': 'चूर्णिल आसिता', 'condition.Leaf scorch': 'पत्ती झुलसन',
         'condition.Bacterial spot': 'जीवाणु धब्बा', 'condition.Leaf Mold': 'पत्ती फफूंद',
@@ -500,9 +648,23 @@ DISEASE_TEXT = {
     },
     'mr': {
         'healthy': 'निरोगी पान',
+        'crop.Apple': 'सफरचंद', 'crop.Blueberry': 'ब्लूबेरी',
+        'crop.Cherry (including sour)': 'चेरी (आंबट चेरीसह)',
+        'crop.Corn (maize)': 'मका', 'crop.Grape': 'द्राक्ष',
+        'crop.Orange': 'संत्रे', 'crop.Peach': 'आडू',
+        'crop.Pepper, bell': 'ढोबळी मिरची',
         'crop.Potato': 'बटाटा', 'crop.Raspberry': 'रास्पबेरी',
         'crop.Soybean': 'सोयाबीन', 'crop.Squash': 'स्क्वॅश',
         'crop.Strawberry': 'स्ट्रॉबेरी', 'crop.Tomato': 'टोमॅटो',
+        'condition.Apple scab': 'सफरचंद स्कॅब रोग',
+        'condition.Black rot': 'काळी कूज',
+        'condition.Cedar apple rust': 'देवदार-सफरचंद तांबेरा',
+        'condition.Cercospora leaf spot Gray leaf spot': 'सर्कोस्पोरा करडा पानावरील ठिपका',
+        'condition.Common rust': 'सामान्य तांबेरा',
+        'condition.Northern Leaf Blight': 'उत्तरी पान करपा',
+        'condition.Esca (Black Measles)': 'एस्का (ब्लॅक मीजल्स)',
+        'condition.Leaf blight (Isariopsis Leaf Spot)': 'पान करपा (इसारियोप्सिस पानावरील ठिपका)',
+        'condition.Haunglongbing (Citrus greening)': 'हुआंगलोंगबिंग (सिट्रस ग्रीनिंग)',
         'condition.Early blight': 'लवकर करपा', 'condition.Late blight': 'उशिरा करपा',
         'condition.Powdery mildew': 'भुरी', 'condition.Leaf scorch': 'पान करपणे',
         'condition.Bacterial spot': 'जिवाणूजन्य ठिपके', 'condition.Leaf Mold': 'पानावरील बुरशी',
@@ -524,32 +686,236 @@ DISEASE_TEXT = {
 }
 
 
+# Each model label is mapped to guidance for that exact crop/disease pair.  The
+# advice deliberately avoids pesticide names and dosages; those depend on local
+# registrations and should be confirmed by an agricultural officer.
+DISEASE_ACTION_BY_LABEL = {
+    'Apple___Apple_scab': 'orchard_leaf_sanitation',
+    'Apple___Black_rot': 'fruit_rot_sanitation',
+    'Apple___Cedar_apple_rust': 'alternate_host_rust',
+    'Cherry_(including_sour)___Powdery_mildew': 'powdery_mildew',
+    'Corn_(maize)___Cercospora_leaf_spot Gray_leaf_spot': 'field_residue_rotation',
+    'Corn_(maize)___Common_rust_': 'rust_monitoring',
+    'Corn_(maize)___Northern_Leaf_Blight': 'field_residue_rotation',
+    'Grape___Black_rot': 'fruit_rot_sanitation',
+    'Grape___Esca_(Black_Measles)': 'grape_esca',
+    'Grape___Leaf_blight_(Isariopsis_Leaf_Spot)': 'grape_leaf_blight',
+    'Orange___Haunglongbing_(Citrus_greening)': 'citrus_greening',
+    'Peach___Bacterial_spot': 'bacterial_spot',
+    'Pepper,_bell___Bacterial_spot': 'bacterial_spot',
+    'Potato___Early_blight': 'early_blight',
+    'Potato___Late_blight': 'late_blight',
+    'Squash___Powdery_mildew': 'powdery_mildew',
+    'Strawberry___Leaf_scorch': 'strawberry_leaf_scorch',
+    'Tomato___Bacterial_spot': 'bacterial_spot',
+    'Tomato___Early_blight': 'early_blight',
+    'Tomato___Late_blight': 'late_blight',
+    'Tomato___Leaf_Mold': 'leaf_mold',
+    'Tomato___Septoria_leaf_spot': 'septoria_leaf_spot',
+    'Tomato___Spider_mites Two-spotted_spider_mite': 'spider_mites',
+    'Tomato___Target_Spot': 'target_spot',
+    'Tomato___Tomato_Yellow_Leaf_Curl_Virus': 'yellow_leaf_curl',
+    'Tomato___Tomato_mosaic_virus': 'mosaic_virus',
+}
+
+DISEASE_ACTION_TEXT = {
+    'orchard_leaf_sanitation': {
+        'en': 'Collect and destroy fallen leaves, prune dense branches, and keep foliage dry to reduce disease carry-over.',
+        'hi': 'गिरी हुई पत्तियों को इकट्ठा कर नष्ट करें, घनी शाखाओं की छंटाई करें और रोग को दोबारा फैलने से रोकने के लिए पत्तियों को सूखा रखें।',
+        'mr': 'गळलेली पाने गोळा करून नष्ट करा, दाट फांद्यांची छाटणी करा आणि रोगाचा पुढील प्रसार कमी करण्यासाठी पाने कोरडी ठेवा.',
+    },
+    'fruit_rot_sanitation': {
+        'en': 'Remove mummified fruit, infected shoots, and cankered wood; dispose of them away from the field.',
+        'hi': 'सूखे-सड़े फल, संक्रमित टहनियाँ और कैंकर लगी लकड़ी हटाकर खेत से दूर सुरक्षित रूप से नष्ट करें।',
+        'mr': 'वाळलेली-कुजलेली फळे, बाधित फांद्या आणि कॅंकरग्रस्त लाकूड काढून शेतापासून दूर सुरक्षितपणे नष्ट करा.',
+    },
+    'alternate_host_rust': {
+        'en': 'Remove infected leaves and, where practical, inspect nearby juniper plants for rust galls that can restart infection.',
+        'hi': 'संक्रमित पत्तियाँ हटाएँ और जहाँ संभव हो, पास के जुनिपर पौधों पर रतुआ की गांठें जाँचें जो संक्रमण दोबारा फैला सकती हैं।',
+        'mr': 'बाधित पाने काढा आणि शक्य असल्यास जवळच्या जुनिपर झाडांवरील तांबेरा गाठी तपासा; त्यातून संसर्ग पुन्हा पसरू शकतो.',
+    },
+    'powdery_mildew': {
+        'en': 'Remove badly affected leaves or shoots, improve plant spacing, and avoid excess nitrogen that encourages soft growth.',
+        'hi': 'बहुत प्रभावित पत्तियाँ या टहनियाँ हटाएँ, पौधों के बीच हवा का स्थान बढ़ाएँ और कोमल वृद्धि बढ़ाने वाली अधिक नाइट्रोजन से बचें।',
+        'mr': 'जास्त बाधित पाने किंवा कोंब काढा, झाडांमधील अंतर व हवा खेळती ठेवा आणि कोवळी वाढ वाढवणारे जास्त नत्र टाळा.',
+    },
+    'field_residue_rotation': {
+        'en': 'Manage infected crop residue, rotate with a non-host crop, and choose a resistant variety for the next sowing.',
+        'hi': 'संक्रमित फसल अवशेषों का प्रबंधन करें, गैर-पोषक फसल के साथ चक्र अपनाएँ और अगली बुवाई में प्रतिरोधी किस्म चुनें।',
+        'mr': 'बाधित पीक अवशेषांचे व्यवस्थापन करा, बिगर-यजमान पिकाची फेरपालट करा आणि पुढील पेरणीसाठी प्रतिकारक्षम वाण निवडा.',
+    },
+    'rust_monitoring': {
+        'en': 'Inspect upper leaves regularly, remove volunteer host plants, and use a resistant variety in the next season.',
+        'hi': 'ऊपरी पत्तियों की नियमित जाँच करें, अपने-आप उगे पोषक पौधे हटाएँ और अगले मौसम में प्रतिरोधी किस्म लगाएँ।',
+        'mr': 'वरच्या पानांची नियमित तपासणी करा, आपोआप उगवलेली यजमान झाडे काढा आणि पुढील हंगामात प्रतिकारक्षम वाण वापरा.',
+    },
+    'grape_esca': {
+        'en': 'Mark affected vines, prune diseased wood only in dry weather, and seek expert advice before removing a severely affected vine.',
+        'hi': 'प्रभावित बेलों को चिन्हित करें, केवल सूखे मौसम में रोगग्रस्त लकड़ी काटें और गंभीर बेल हटाने से पहले विशेषज्ञ की सलाह लें।',
+        'mr': 'बाधित वेलींना खूण करा, रोगट लाकूड फक्त कोरड्या हवेत छाटा आणि गंभीर बाधित वेल काढण्यापूर्वी तज्ज्ञांचा सल्ला घ्या.',
+    },
+    'grape_leaf_blight': {
+        'en': 'Remove infected and fallen leaves, open the canopy for airflow, and avoid overhead irrigation.',
+        'hi': 'संक्रमित और गिरी पत्तियाँ हटाएँ, हवा के लिए बेल की छतरी खुली रखें और ऊपर से सिंचाई न करें।',
+        'mr': 'बाधित व गळलेली पाने काढा, हवा खेळती राहण्यासाठी वेलीचा पसारा विरळ ठेवा आणि वरून पाणी देणे टाळा.',
+    },
+    'citrus_greening': {
+        'en': 'Do not propagate from the affected tree; contact the local horticulture office to confirm infection and manage psyllid spread.',
+        'hi': 'प्रभावित पेड़ से नई पौध न बनाएँ; संक्रमण की पुष्टि और सिट्रस सिल्ला के फैलाव के प्रबंधन के लिए स्थानीय बागवानी कार्यालय से संपर्क करें।',
+        'mr': 'बाधित झाडापासून नवीन रोपे तयार करू नका; संसर्गाची खात्री व सिट्रस सायला प्रसार नियंत्रणासाठी स्थानिक फलोत्पादन कार्यालयाशी संपर्क साधा.',
+    },
+    'bacterial_spot': {
+        'en': 'Avoid overhead irrigation and handling wet plants; remove badly affected leaves and use disease-free seed or transplants next time.',
+        'hi': 'ऊपर से सिंचाई और गीले पौधों को छूने से बचें; बहुत प्रभावित पत्तियाँ हटाएँ और अगली बार रोगमुक्त बीज या पौध उपयोग करें।',
+        'mr': 'वरून पाणी देणे आणि ओली झाडे हाताळणे टाळा; जास्त बाधित पाने काढा व पुढच्या वेळी रोगमुक्त बियाणे किंवा रोपे वापरा.',
+    },
+    'early_blight': {
+        'en': 'Remove infected lower leaves, mulch to limit soil splash, maintain balanced nutrition, and rotate away from related crops.',
+        'hi': 'संक्रमित निचली पत्तियाँ हटाएँ, मिट्टी के छींटे रोकने के लिए मल्च लगाएँ, संतुलित पोषण रखें और संबंधित फसलों से चक्र बदलें।',
+        'mr': 'बाधित खालची पाने काढा, मातीचे शिंतोडे रोखण्यासाठी आच्छादन द्या, संतुलित पोषण ठेवा आणि संबंधित पिकांऐवजी फेरपालट करा.',
+    },
+    'late_blight': {
+        'en': 'Isolate and remove infected foliage promptly, avoid moving suspect plants or tubers, and contact an agricultural expert because this disease spreads rapidly.',
+        'hi': 'संक्रमित पत्तियाँ तुरंत अलग कर हटाएँ, संदिग्ध पौधे या कंद दूसरी जगह न ले जाएँ और तेजी से फैलने वाले इस रोग के लिए कृषि विशेषज्ञ से संपर्क करें।',
+        'mr': 'बाधित पाने त्वरित वेगळी करून काढा, संशयित झाडे किंवा कंद हलवू नका आणि हा रोग वेगाने पसरत असल्याने कृषी तज्ज्ञांशी संपर्क साधा.',
+    },
+    'strawberry_leaf_scorch': {
+        'en': 'Remove infected old leaves and runners after harvest, clear leaf litter, and improve spacing around the crown.',
+        'hi': 'कटाई के बाद संक्रमित पुरानी पत्तियाँ और रनर हटाएँ, पत्ती-कचरा साफ करें और पौधे के क्राउन के आसपास दूरी बढ़ाएँ।',
+        'mr': 'काढणीनंतर बाधित जुनी पाने व रनर्स काढा, पानांचा कचरा साफ करा आणि रोपाच्या मुकुटाभोवती योग्य अंतर ठेवा.',
+    },
+    'leaf_mold': {
+        'en': 'Reduce humidity, ventilate protected growing areas, space plants well, and water at soil level early in the day.',
+        'hi': 'नमी कम करें, संरक्षित क्षेत्र में हवा का प्रवाह बढ़ाएँ, पौधों में उचित दूरी रखें और सुबह मिट्टी के स्तर पर पानी दें।',
+        'mr': 'आर्द्रता कमी करा, संरक्षित लागवडीत हवा खेळती ठेवा, रोपांमध्ये योग्य अंतर ठेवा आणि सकाळी जमिनीच्या पातळीवर पाणी द्या.',
+    },
+    'septoria_leaf_spot': {
+        'en': 'Remove infected lower leaves, clear plant debris, mulch against soil splash, and avoid working among wet plants.',
+        'hi': 'संक्रमित निचली पत्तियाँ और पौध अवशेष हटाएँ, मिट्टी के छींटे रोकने के लिए मल्च लगाएँ और गीले पौधों के बीच काम न करें।',
+        'mr': 'बाधित खालची पाने व पिकाचे अवशेष काढा, मातीचे शिंतोडे रोखण्यासाठी आच्छादन द्या आणि ओली झाडे असताना काम टाळा.',
+    },
+    'spider_mites': {
+        'en': 'Check leaf undersides and nearby plants, reduce dusty and dry stress, and remove leaves with heavy webbing.',
+        'hi': 'पत्तियों की निचली सतह और पास के पौधे जाँचें, धूल व सूखे का तनाव कम करें और घने जाले वाली पत्तियाँ हटाएँ।',
+        'mr': 'पानांची खालची बाजू व जवळची झाडे तपासा, धूळ व कोरडेपणाचा ताण कमी करा आणि जास्त जाळी असलेली पाने काढा.',
+    },
+    'target_spot': {
+        'en': 'Remove badly spotted lower leaves, increase spacing and airflow, clear debris, and keep irrigation water off the foliage.',
+        'hi': 'बहुत धब्बेदार निचली पत्तियाँ हटाएँ, दूरी और हवा का प्रवाह बढ़ाएँ, अवशेष साफ करें और सिंचाई का पानी पत्तियों पर न पड़ने दें।',
+        'mr': 'जास्त ठिपके असलेली खालची पाने काढा, अंतर व हवा खेळती ठेवा, अवशेष साफ करा आणि सिंचनाचे पाणी पानांवर पडू देऊ नका.',
+    },
+    'yellow_leaf_curl': {
+        'en': 'Remove severely infected plants, control whitefly movement with insect-proof barriers or traps, and clear nearby weed hosts.',
+        'hi': 'गंभीर संक्रमित पौधे हटाएँ, कीटरोधी जाली या ट्रैप से सफेद मक्खी का फैलाव रोकें और पास के पोषक खरपतवार साफ करें।',
+        'mr': 'तीव्र बाधित झाडे काढा, कीटकरोधक जाळी किंवा सापळ्यांनी पांढऱ्या माशीचा प्रसार रोखा आणि जवळची यजमान तणे काढा.',
+    },
+    'mosaic_virus': {
+        'en': 'Remove infected plants, disinfect hands and tools before touching healthy plants, and use clean transplants and seed.',
+        'hi': 'संक्रमित पौधे हटाएँ, स्वस्थ पौधों को छूने से पहले हाथ और औजार कीटाणुरहित करें तथा स्वच्छ पौध और बीज उपयोग करें।',
+        'mr': 'बाधित झाडे काढा, निरोगी झाडांना हात लावण्यापूर्वी हात व साधने निर्जंतुक करा आणि स्वच्छ रोपे व बियाणे वापरा.',
+    },
+}
+
+HEALTHY_CARE_BY_CROP = {
+    'Apple': 'orchard_health',
+    'Blueberry': 'berry_health',
+    'Cherry_(including_sour)': 'orchard_health',
+    'Corn_(maize)': 'maize_health',
+    'Grape': 'grape_health',
+    'Peach': 'orchard_health',
+    'Pepper,_bell': 'vegetable_health',
+    'Potato': 'potato_health',
+    'Raspberry': 'berry_health',
+    'Soybean': 'soybean_health',
+    'Strawberry': 'berry_health',
+    'Tomato': 'vegetable_health',
+}
+
+HEALTHY_CARE_TEXT = {
+    'orchard_health': {
+        'en': 'Continue canopy pruning, remove fallen plant material, and inspect new leaves and fruit each week.',
+        'hi': 'छतरी की नियमित छंटाई जारी रखें, गिरी हुई पौध सामग्री हटाएँ और हर सप्ताह नई पत्तियों व फलों की जाँच करें।',
+        'mr': 'झाडाच्या पसाऱ्याची नियमित छाटणी सुरू ठेवा, गळलेला पालापाचोळा काढा आणि दर आठवड्याला नवीन पाने व फळे तपासा.',
+    },
+    'berry_health': {
+        'en': 'Keep the planting well spaced, water at soil level, remove old leaves, and inspect the crown and leaf undersides weekly.',
+        'hi': 'पौधों में उचित दूरी रखें, मिट्टी के स्तर पर पानी दें, पुरानी पत्तियाँ हटाएँ और हर सप्ताह क्राउन व पत्तियों की निचली सतह जाँचें।',
+        'mr': 'रोपांमध्ये योग्य अंतर ठेवा, जमिनीच्या पातळीवर पाणी द्या, जुनी पाने काढा आणि दर आठवड्याला मुकुट व पानांची खालची बाजू तपासा.',
+    },
+    'maize_health': {
+        'en': 'Continue scouting the middle and upper leaves, keep weeds controlled, and maintain balanced field nutrition.',
+        'hi': 'मध्य और ऊपरी पत्तियों की जाँच जारी रखें, खरपतवार नियंत्रित रखें और खेत में संतुलित पोषण बनाए रखें।',
+        'mr': 'मधली व वरची पाने तपासत राहा, तण नियंत्रणात ठेवा आणि शेतात संतुलित पोषण राखा.',
+    },
+    'grape_health': {
+        'en': 'Keep the canopy open, remove fallen leaves and damaged fruit, and avoid prolonged leaf wetness.',
+        'hi': 'बेल की छतरी खुली रखें, गिरी पत्तियाँ और क्षतिग्रस्त फल हटाएँ तथा पत्तियों को लंबे समय तक गीला न रहने दें।',
+        'mr': 'वेलीचा पसारा मोकळा ठेवा, गळलेली पाने व खराब फळे काढा आणि पाने दीर्घकाळ ओली राहू देऊ नका.',
+    },
+    'vegetable_health': {
+        'en': 'Continue checking lower leaves and growing tips, water at soil level, and keep weeds and old plant debris cleared.',
+        'hi': 'निचली पत्तियों और बढ़ते सिरों की जाँच जारी रखें, मिट्टी के स्तर पर पानी दें और खरपतवार व पुराने अवशेष साफ रखें।',
+        'mr': 'खालची पाने व वाढणारे शेंडे तपासत राहा, जमिनीच्या पातळीवर पाणी द्या आणि तण व जुने अवशेष साफ ठेवा.',
+    },
+    'potato_health': {
+        'en': 'Inspect lower leaves frequently, avoid wetting foliage, maintain proper hilling, and remove volunteer plants.',
+        'hi': 'निचली पत्तियों की बार-बार जाँच करें, पत्तियाँ गीली करने से बचें, उचित मिट्टी चढ़ाएँ और अपने-आप उगे पौधे हटाएँ।',
+        'mr': 'खालची पाने वारंवार तपासा, पाने ओली करणे टाळा, योग्य भर द्या आणि आपोआप उगवलेली झाडे काढा.',
+    },
+    'soybean_health': {
+        'en': 'Continue checking the middle canopy and leaf undersides, manage weeds, and avoid unnecessary movement through wet plants.',
+        'hi': 'मध्य छतरी और पत्तियों की निचली सतह जाँचते रहें, खरपतवार नियंत्रित करें और गीले पौधों के बीच अनावश्यक चलने से बचें।',
+        'mr': 'मधला पर्णसंभार व पानांची खालची बाजू तपासत राहा, तण नियंत्रण करा आणि ओली झाडे असताना अनावश्यक हालचाल टाळा.',
+    },
+}
+
+
+def localized_guidance(texts, key, language):
+    options = texts.get(key, {})
+    return options.get(language) or options.get('en')
+
+
 def disease_text(key, language, fallback):
     return DISEASE_TEXT.get(language, {}).get(key, fallback)
 
 
 def disease_recommendations(raw_label, language='en'):
     label = raw_label.lower()
+    crop_key, _, condition_key = raw_label.partition('___')
 
-    if 'healthy' in label:
+    if condition_key.lower() == 'healthy':
+        care_key = HEALTHY_CARE_BY_CROP.get(crop_key)
+        crop_care = localized_guidance(HEALTHY_CARE_TEXT, care_key, language)
         return [
             disease_text('rec.healthy1', language, 'No supported disease was detected in this image.'),
-            disease_text('rec.healthy2', language, 'Continue routine monitoring, irrigation, and balanced nutrition.'),
+            crop_care or disease_text('rec.healthy2', language, 'Continue routine monitoring, irrigation, and balanced nutrition.'),
             disease_text('rec.healthy3', language, 'Check another clear image if the plant still shows unusual symptoms.')
         ]
 
-    recommendations = [
-        disease_text('rec.separate', language, 'Separate affected plants or remove badly damaged leaves.'),
-        disease_text('rec.tools', language, 'Disinfect tools after handling affected plants.'),
-        disease_text('rec.expert', language, 'Confirm the result with a local agricultural expert before applying treatment.')
-    ]
+    action_key = DISEASE_ACTION_BY_LABEL.get(raw_label)
+    specific_action = localized_guidance(DISEASE_ACTION_TEXT, action_key, language)
+    recommendations = []
+
+    if specific_action:
+        recommendations.append(specific_action)
+    else:
+        recommendations.append(
+            disease_text('rec.separate', language, 'Separate affected plants or remove badly damaged leaves.')
+        )
 
     if 'virus' in label:
-        recommendations.insert(1, disease_text('rec.virus', language, 'Control sap-feeding insects such as whiteflies and aphids, which can spread viruses.'))
+        recommendations.append(disease_text('rec.virus', language, 'Control sap-feeding insects such as whiteflies and aphids, which can spread viruses.'))
     elif 'spider_mite' in label or 'spider mites' in label:
-        recommendations.insert(1, disease_text('rec.mites', language, 'Inspect leaf undersides and nearby plants for mites and fine webbing.'))
-    elif any(term in label for term in ('blight', 'spot', 'mold', 'mildew', 'scorch')):
-        recommendations.insert(1, disease_text('rec.fungal', language, 'Improve air circulation and avoid wetting foliage during irrigation.'))
+        recommendations.append(disease_text('rec.mites', language, 'Inspect leaf undersides and nearby plants for mites and fine webbing.'))
+    elif 'bacterial' not in label and any(
+        term in label for term in ('blight', 'spot', 'mold', 'mildew', 'scorch', 'rust', 'rot', 'scab', 'measles')
+    ):
+        recommendations.append(disease_text('rec.fungal', language, 'Improve air circulation and avoid wetting foliage during irrigation.'))
+
+    recommendations.extend([
+        disease_text('rec.tools', language, 'Disinfect tools after handling affected plants.'),
+        disease_text('rec.expert', language, 'Confirm the result with a local agricultural expert before applying treatment.')
+    ])
 
     return recommendations
 
@@ -560,20 +926,29 @@ def format_disease_result(raw_label, confidence, language='en'):
     condition = (condition or raw_label).replace('_', ' ').strip()
     is_healthy = condition.lower() == 'healthy'
 
-    return {
+    recommendations = disease_recommendations(raw_label, language)
+    result = {
         'crop': disease_text(f'crop.{crop_name}', language, crop_name),
         'disease': disease_text('healthy', language, 'Healthy leaf') if is_healthy else disease_text(f'condition.{condition}', language, condition),
         'confidence': round(float(confidence), 2),
         'healthy': is_healthy,
-        'recommendations': disease_recommendations(raw_label, language)
+        'recommendations': recommendations,
+        'prevention': recommendations,
     }
+    guidance = build_disease_guidance(raw_label, language)
+    for fertilizer in guidance['fertilizers']:
+        fertilizer['suitableCrops'] = result['crop']
+    result.update(guidance)
+    return result
 
 
 @app.route('/disease')
 def disease_page():
-    if session.get('role') not in {'user', 'admin'}:
-        return redirect(url_for('home'))
-    return render_template('templates/disesase/disease.html')
+    if session.get('role') == 'user':
+        return redirect(url_for('user_dashboard', section='disease'))
+    if session.get('role') == 'admin':
+        return render_template('templates/disesase/disease.html')
+    return redirect(url_for('home'))
 
 
 @app.route('/detect-disease', methods=['POST'])
@@ -606,6 +981,7 @@ def detect_disease():
         from predict import predict_disease
         raw_label, confidence = predict_disease(uploaded_image.stream)
         result = format_disease_result(raw_label, confidence, selected_language())
+        analytics_result = format_disease_result(raw_label, confidence, 'en')
     except Exception:
         app.logger.exception('Disease prediction failed')
         return jsonify({'error': 'The AI model could not analyse this image.'}), 500
@@ -619,9 +995,9 @@ def detect_disease():
             record_disease_detection(
                 analytics_cursor,
                 user_id,
-                result['crop'],
-                result['disease'],
-                result['confidence'],
+                analytics_result['crop'],
+                analytics_result['disease'],
+                analytics_result['confidence'],
                 secure_filename(uploaded_image.filename)[:255] or None,
             )
             conn.commit()
@@ -635,7 +1011,8 @@ def detect_disease():
     return render_template(
         'templates/disesase/disease_result.html',
         disease=result['disease'],
-        confidence=result['confidence']
+        confidence=result['confidence'],
+        result=result,
     )
 
 
@@ -692,7 +1069,8 @@ def dashboard_data():
         fertilizers = [
             {
                 'id': row[0], 'name': row[1], 'type': row[2],
-                'nutrients': row[3], 'dosage': row[4], 'description': row[5]
+                'nutrients': row[3], 'dosage': row[4], 'description': row[5],
+                'imageKey': fertilizer_image_key(row[1], row[2])
             }
             for row in cur.fetchall()
         ]
@@ -778,6 +1156,363 @@ def dashboard_stats():
     return response
 
 
+@app.route('/api/market-prices')
+def market_prices():
+    """Return the latest public daily crop prices published by MSAMB."""
+    if session.get('role') not in {'user', 'admin'}:
+        return jsonify({'error': 'Please log in to view daily market prices.'}), 401
+
+    force_refresh = request.args.get('fresh', '').strip() == '1'
+    try:
+        if force_refresh:
+            try:
+                source_payload = refresh_market_prices()
+            except MarketPriceError:
+                source_payload = get_market_prices(refresh_stale_in_background=False)
+                source_payload['stale'] = True
+        else:
+            source_payload = get_market_prices(refresh_stale_in_background=False)
+            if source_payload.get('stale'):
+                try:
+                    source_payload = refresh_market_prices()
+                except MarketPriceError:
+                    # A last-good snapshot is safer than an empty page when
+                    # the public source has a short outage.
+                    source_payload['stale'] = True
+
+        try:
+            sync_market_price_history(conn, source_payload)
+            loaded_history_limit = int(os.environ.get('MARKET_PRICE_LOADED_HISTORY_DATES', '2'))
+            history = load_market_price_history(conn, limit_dates=loaded_history_limit)
+            source_payload = merge_market_price_history(source_payload, history)
+            available_dates = list_market_price_history_dates(
+                conn,
+                limit_dates=int(os.environ.get('MARKET_PRICE_HISTORY_DATES', '60')),
+            )
+            source_payload['reportDates'] = sorted(
+                set(source_payload.get('reportDates', [])) | set(available_dates),
+                reverse=True,
+            )
+            source_payload['historyDateCount'] = len(source_payload['reportDates'])
+        except Exception:
+            conn.rollback()
+            app.logger.exception('MSAMB prices were loaded but could not be saved to history')
+        payload = localize_market_payload(source_payload, selected_language())
+    except MarketPriceError:
+        app.logger.exception('MSAMB market prices could not be loaded')
+        return jsonify({
+            'error': 'Daily market prices are temporarily unavailable from MSAMB. Please try again shortly.'
+        }), 503
+
+    response = jsonify(payload)
+    response.headers['Cache-Control'] = 'private, no-store'
+
+    if (
+        response.status_code == 200
+        and request.accept_encodings['gzip'] > 0
+        and len(response.get_data()) > 1024
+    ):
+        response.set_data(gzip.compress(response.get_data(), compresslevel=5, mtime=0))
+        response.headers['Content-Encoding'] = 'gzip'
+        response.headers['Content-Length'] = len(response.get_data())
+        response.headers.add('Vary', 'Accept-Encoding')
+    return response
+
+
+@app.route('/api/market-prices/history')
+def market_price_history_date():
+    """Return one saved SQL history date without loading the whole archive."""
+    if session.get('role') not in {'user', 'admin'}:
+        return jsonify({'error': 'Please log in to view market-price history.'}), 401
+
+    requested_date = request.args.get('date', '').strip()
+    try:
+        parsed_date = date.fromisoformat(requested_date)
+    except ValueError:
+        return jsonify({'error': 'A valid history date is required.'}), 400
+    if parsed_date > date.today():
+        return jsonify({'error': 'Future market-price history is unavailable.'}), 400
+
+    try:
+        records = load_market_price_history_date(conn, parsed_date)
+    except Exception:
+        conn.rollback()
+        app.logger.exception('Market-price history date could not be loaded')
+        return jsonify({'error': 'Market-price history is temporarily unavailable.'}), 503
+    if not records:
+        return jsonify({'error': 'No saved market prices are available for this date.'}), 404
+
+    raw_payload = {
+        'latestDate': requested_date,
+        'reportDates': [requested_date],
+        'historyDateCount': 1,
+        'count': len(records),
+        'prices': records,
+        'stale': False,
+    }
+    response = jsonify(localize_market_payload(raw_payload, selected_language()))
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@app.route('/api/market-prices/month-chart')
+def market_price_month_chart():
+    """Return a selected crop's committee-wise series for all saved dates."""
+    if session.get('role') not in {'user', 'admin'}:
+        return jsonify({'error': 'Please log in to view the monthly market-price chart.'}), 401
+
+    language = selected_language()
+    requested_crop = request.args.get('crop', '').strip()
+    requested_market = request.args.get('market', '').strip()
+    if len(requested_crop) > 150:
+        return jsonify({'error': 'The selected crop name is invalid.'}), 400
+    if len(requested_market) > 180:
+        return jsonify({'error': 'The selected market committee is invalid.'}), 400
+
+    try:
+        month = load_market_price_month_crops(conn, days=None)
+    except Exception:
+        conn.rollback()
+        app.logger.exception('Monthly market-price crop list could not be loaded')
+        return jsonify({'error': 'Monthly market-price data is temporarily unavailable.'}), 503
+
+    canonical_crops = sorted(
+        {canonical_market_crop(value) for value in month['crops'] if value},
+        key=lambda value: localize_market_crop_name(value, language).casefold(),
+    )
+    crop_options = [
+        {
+            'value': crop,
+            'label': localize_market_crop_name(crop, language),
+        }
+        for crop in canonical_crops
+    ]
+    history_days = (
+        (date.fromisoformat(month['endDate']) - date.fromisoformat(month['startDate'])).days + 1
+        if month['startDate'] and month['endDate'] else 0
+    )
+    base_payload = {
+        'days': history_days,
+        'startDate': month['startDate'],
+        'endDate': month['endDate'],
+        'crops': crop_options,
+        'language': language,
+    }
+    if not requested_crop:
+        return jsonify({**base_payload, 'markets': []})
+    if requested_crop not in canonical_crops:
+        return jsonify({'error': 'No monthly history is available for the selected crop.'}), 404
+
+    try:
+        month_records = load_market_price_month_records(
+            conn,
+            market_crop_aliases(requested_crop),
+            days=None,
+        )
+    except Exception:
+        conn.rollback()
+        app.logger.exception('Monthly market-price chart could not be loaded')
+        return jsonify({'error': 'Monthly market-price data is temporarily unavailable.'}), 503
+
+    records = month_records['prices']
+    unit_counts = Counter(
+        localize_market_unit(record.get('unit'), 'en')
+        for record in records
+        if record.get('unit')
+    )
+    comparable_unit = unit_counts.most_common(1)[0][0] if unit_counts else ''
+    comparable_records = [
+        record for record in records
+        if not comparable_unit or localize_market_unit(record.get('unit'), 'en') == comparable_unit
+    ]
+
+    daily_prices = defaultdict(list)
+    daily_minimums = defaultdict(list)
+    daily_maximums = defaultdict(list)
+    for record in comparable_records:
+        market_key = canonical_market_committee(record.get('market'))
+        average_price = record.get('averagePrice')
+        if not market_key or average_price is None:
+            continue
+        daily_key = (market_key, record['date'])
+        daily_prices[daily_key].append(float(average_price))
+        if record.get('minimumPrice') is not None:
+            daily_minimums[daily_key].append(float(record['minimumPrice']))
+        if record.get('maximumPrice') is not None:
+            daily_maximums[daily_key].append(float(record['maximumPrice']))
+
+    market_series = defaultdict(list)
+    for (market_key, report_date), values in sorted(daily_prices.items()):
+        average_price = round(sum(values) / len(values), 2)
+        daily_key = (market_key, report_date)
+        market_series[market_key].append({
+            'date': report_date,
+            'averagePrice': average_price,
+            'minimumPrice': round(min(daily_minimums[daily_key]), 2) if daily_minimums[daily_key] else None,
+            'maximumPrice': round(max(daily_maximums[daily_key]), 2) if daily_maximums[daily_key] else None,
+        })
+
+    chart_markets = []
+    for market_key, points in market_series.items():
+        chart_markets.append({
+            'value': market_key,
+            'market': localize_market_committee_name(market_key, language),
+            'reportDays': len(points),
+            'points': points,
+        })
+    chart_markets.sort(key=lambda item: (-item['reportDays'], item['market'].casefold()))
+    total_market_count = len(chart_markets)
+    market_options = [
+        {
+            'value': item['value'],
+            'label': item['market'],
+            'reportDays': item['reportDays'],
+        }
+        for item in sorted(chart_markets, key=lambda item: item['market'].casefold())
+    ]
+    if requested_market:
+        chart_markets = [
+            item for item in chart_markets
+            if item['value'] == requested_market
+        ]
+        if not chart_markets:
+            return jsonify({'error': 'No monthly history is available for the selected market committee.'}), 404
+    else:
+        chart_markets = chart_markets[:12]
+
+    response = jsonify({
+        **base_payload,
+        'startDate': month_records['startDate'],
+        'endDate': month_records['endDate'],
+        'crop': requested_crop,
+        'cropLabel': localize_market_crop_name(requested_crop, language),
+        'unit': localize_market_unit(comparable_unit, language),
+        'totalMarketCount': total_market_count,
+        'marketLimit': 12,
+        'marketOptions': market_options,
+        'selectedMarket': requested_market,
+        'markets': chart_markets,
+    })
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@app.cli.command('init-market-history')
+def init_market_history():
+    """Create the market-price history table and lookup indexes."""
+    cur = conn.cursor()
+    try:
+        cur.execute((BASE_DIR / 'market_price_history_schema.sql').read_text(encoding='utf-8'))
+        conn.commit()
+    except Exception as error:
+        conn.rollback()
+        raise click.ClickException(f'Market-price history setup failed: {error}') from error
+    click.echo('Market-price history table and indexes are ready.')
+
+
+@app.cli.command('sync-market-prices')
+def sync_market_prices_command():
+    """Fetch the latest MSAMB report and store its complete daily snapshot."""
+    try:
+        try:
+            payload = refresh_market_prices()
+            source = 'live MSAMB report'
+        except MarketPriceError:
+            payload = get_market_prices()
+            source = 'last cached MSAMB report'
+        stored = sync_market_price_history(conn, payload, force=True)
+    except Exception as error:
+        conn.rollback()
+        raise click.ClickException(f'Market-price sync failed: {error}') from error
+
+    click.echo(
+        f'Stored {stored} rows from the {source}; latest report date: '
+        f'{payload.get("latestDate", "unknown")}.'
+    )
+
+
+@app.cli.command('backfill-market-prices')
+@click.option(
+    '--from-date',
+    default='2026-11-01',
+    show_default=True,
+    help='First history date in YYYY-MM-DD format.',
+)
+@click.option(
+    '--to-date',
+    default=None,
+    help='Last history date in YYYY-MM-DD format; defaults to yesterday.',
+)
+@click.option(
+    '--request-delay',
+    default=1.6,
+    show_default=True,
+    type=click.FloatRange(min=1.0, max=10.0),
+    help='Delay between Agmarknet pages to respect its public API rate limit.',
+)
+def backfill_market_prices_command(from_date, to_date, request_delay):
+    """Backfill missing Maharashtra history dates from public Agmarknet data."""
+    try:
+        start_date = datetime.strptime(from_date, '%Y-%m-%d').date()
+        end_date = (
+            datetime.strptime(to_date, '%Y-%m-%d').date()
+            if to_date
+            else date.today() - timedelta(days=1)
+        )
+    except ValueError as error:
+        raise click.ClickException('Dates must use YYYY-MM-DD format.') from error
+    if start_date > end_date:
+        raise click.ClickException('--from-date must not be after --to-date.')
+    if end_date > date.today():
+        raise click.ClickException('--to-date cannot be in the future.')
+
+    stored_dates = 0
+    stored_rows = 0
+    skipped_dates = 0
+    empty_dates = 0
+    current_date = start_date
+    while current_date <= end_date:
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                'SELECT EXISTS (SELECT 1 FROM market_price_history WHERE price_date = %s)',
+                (current_date,),
+            )
+            exists = bool(cursor.fetchone()[0])
+            conn.commit()
+        finally:
+            cursor.close()
+
+        if exists:
+            skipped_dates += 1
+            click.echo(f'{current_date}: already saved; skipped.')
+        else:
+            try:
+                payload = fetch_agmarknet_market_history_day(
+                    current_date,
+                    request_delay=request_delay,
+                )
+                if not payload.get('prices'):
+                    empty_dates += 1
+                    click.echo(f'{current_date}: no reported Maharashtra markets.')
+                else:
+                    stored = sync_market_price_history_if_date_missing(conn, payload)
+                    stored_dates += int(stored > 0)
+                    stored_rows += stored
+                    click.echo(f'{current_date}: stored {stored} rows.')
+            except Exception as error:
+                conn.rollback()
+                raise click.ClickException(
+                    f'Backfill stopped at {current_date}; rerun safely to resume: {error}'
+                ) from error
+        current_date += timedelta(days=1)
+
+    click.echo(
+        f'Backfill complete: {stored_rows} rows across {stored_dates} new dates; '
+        f'{skipped_dates} existing dates preserved; {empty_dates} dates had no reports.'
+    )
+
+
 # ================= FARMER ANALYTICS =================
 @app.cli.command('init-analytics')
 def init_analytics():
@@ -825,12 +1560,6 @@ def farmer_activity():
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
 
-    raw_details = payload.get('details') if isinstance(payload.get('details'), dict) else {}
-    details = {
-        str(key)[:40]: str(value)[:160]
-        for key, value in list(raw_details.items())[:5]
-    }
-
     cur = conn.cursor()
     try:
         activity_id = record_activity(
@@ -840,7 +1569,6 @@ def farmer_activity():
             crop_id=crop_id,
             fertilizer_id=fertilizer_id,
             loan_id=loan_id,
-            details=details,
         )
         conn.commit()
     except psycopg2.IntegrityError:

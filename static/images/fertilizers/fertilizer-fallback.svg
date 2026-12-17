@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" role="img" aria-labelledby="title desc">
+  <title id="title">Generic fertilizer package</title>
+  <desc id="desc">Neutral fertilizer bag illustration used when no verified product photograph is available</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4fbf5"/>
+      <stop offset="1" stop-color="#dcefe0"/>
+    </linearGradient>
+    <linearGradient id="bag" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e7f3e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="420" rx="28" fill="url(#bg)"/>
+  <ellipse cx="320" cy="356" rx="142" ry="23" fill="#1b5e20" opacity=".12"/>
+  <path d="M229 91h182l22 242c2 24-16 43-40 43H247c-24 0-42-19-40-43z" fill="url(#bag)" stroke="#2e7d32" stroke-width="10"/>
+  <path d="M239 90c21-39 141-39 162 0-43 18-119 18-162 0Z" fill="#2e7d32"/>
+  <rect x="239" y="178" width="162" height="108" rx="18" fill="#2e7d32"/>
+  <path d="M317 260c-2-48 17-80 55-95-1 42-19 76-55 95Z" fill="#b9e47c"/>
+  <path d="M315 267c-37-10-57-35-59-75 37 12 57 37 59 75Z" fill="#8dcc62"/>
+  <path d="M316 283v-79" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="267" cy="321" r="7" fill="#81c784"/>
+  <circle cx="296" cy="334" r="7" fill="#66bb6a"/>
+  <circle cx="326" cy="320" r="7" fill="#43a047"/>
+  <circle cx="356" cy="334" r="7" fill="#66bb6a"/>
+  <circle cx="385" cy="321" r="7" fill="#81c784"/>
+</svg>

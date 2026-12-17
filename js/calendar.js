@@ -28,10 +28,15 @@ const CalendarController = {
     },
 
     async request(url) {
-        const response = await fetch(url, {
-            headers: { Accept: 'application/json' },
-            cache: 'no-store'
-        });
+        const separator = url.includes('?') ? '&' : '?';
+        const language = window.AgriI18n?.current || 'en';
+        const response = await fetch(
+            `${url}${separator}language=${encodeURIComponent(language)}`,
+            {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store'
+            }
+        );
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(this.t('calendar.failed'));
         return data;
@@ -102,7 +107,7 @@ const CalendarController = {
             </div>
             <div class="calendar-summary-stat">
                 <span>${this.escape(this.t('calendar.referenceSource'))}</span>
-                <a href="${this.escape(source.url)}" target="_blank" rel="noopener noreferrer">${this.escape(source.name)}</a>
+                <a href="${this.escape(source.url)}" target="_blank" rel="noopener noreferrer">${this.escape(this.t('calendar.openReference'))}</a>
             </div>
             <p class="calendar-disclaimer">${this.escape(this.t('calendar.disclaimer'))}</p>
         `;
@@ -187,7 +192,8 @@ const CalendarController = {
 
     async loadWeatherContext() {
         const city = localStorage.getItem('lastWeatherCity') || 'Delhi';
-        document.getElementById('calendarLocation').textContent = city;
+        document.getElementById('calendarLocation').textContent =
+            localStorage.getItem('lastWeatherCity') || this.t('weather.defaultCity');
         const container = document.getElementById('calendarWeatherAlert');
         container.innerHTML = `<span>${this.escape(this.t('calendar.weatherApi'))}</span><p>${this.escape(this.t('calendar.checkingWeather'))}</p>`;
 
@@ -198,6 +204,7 @@ const CalendarController = {
 
         try {
             const weather = await WeatherAPI.getCurrentWeather(city);
+            document.getElementById('calendarLocation').textContent = weather.name;
             const alerts = [];
             if (weather.main.temp > 35) alerts.push(this.t('calendar.highHeat'));
             if (weather.main.temp < 10) alerts.push(this.t('calendar.lowTemperature'));

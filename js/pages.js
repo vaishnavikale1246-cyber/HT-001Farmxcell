@@ -50,6 +50,121 @@ const getFertilizerIcon = (fertilizer = {}) => {
     return '&#129514;';
 };
 
+const fertilizerImageFiles = {
+    urea: 'urea-iffco.jpeg',
+    dap: 'dap-iffco.png',
+    npk: 'npk-iffco.png',
+    mop: 'mop-ipl.png',
+    ssp: 'ssp-ipl.png',
+    zinc: 'zinc-iffco.png',
+    micronutrient: 'micronutrient-boron-iffco.jpg',
+    biofertilizer: 'biofertilizer-rhizobium-iffco.jpg',
+    organic: 'organic-sagarika-iffco.png',
+    'nano-urea': 'nano-urea-iffco.png',
+    'nano-dap': 'nano-dap-iffco.png'
+};
+
+const fertilizerFallbackImage = '/static/images/fertilizers/fertilizer-fallback.svg';
+
+const getFeaturedFertilizers = () => [
+    {
+        id: 'nano-urea',
+        imageKey: 'nano-urea',
+        featured: true,
+        name: tr('fert.nanoUreaName'),
+        type: tr('fert.nanoType'),
+        nutrients: tr('fert.nanoUreaNutrients'),
+        dosage: tr('fert.labelDirections'),
+        description: tr('fert.nanoUreaDesc')
+    },
+    {
+        id: 'nano-dap',
+        imageKey: 'nano-dap',
+        featured: true,
+        name: tr('fert.nanoDapName'),
+        type: tr('fert.nanoType'),
+        nutrients: tr('fert.nanoDapNutrients'),
+        dosage: tr('fert.labelDirections'),
+        description: tr('fert.nanoDapDesc')
+    }
+];
+
+const getFertilizerCatalog = (fertilizers = []) => {
+    const availableImageKeys = new Set(fertilizers.map(item => item.imageKey).filter(Boolean));
+    const featured = getFeaturedFertilizers().filter(item => !availableImageKeys.has(item.imageKey));
+    return [...featured, ...fertilizers];
+};
+
+const getFertilizerRoute = (fertilizer = {}) =>
+    `fertilizer-item-${encodeURIComponent(String(fertilizer.id ?? fertilizer.name ?? 'item'))}`;
+
+const getFertilizerVisual = (fertilizer = {}) => {
+    const filename = fertilizerImageFiles[fertilizer.imageKey];
+    const fallback = getFertilizerIcon(fertilizer);
+    const alt = escapeDashboardText(`${fertilizer.name} ${tr('fert.productImage')}`);
+    const imagePath = filename
+        ? `/static/images/fertilizers/${filename}`
+        : fertilizerFallbackImage;
+    return `
+        <div class="fertilizer-card-visual${filename ? '' : ' fertilizer-card-fallback'}">
+            <img class="fertilizer-card-image"
+                 src="${imagePath}"
+                 data-fallback-src="${fertilizerFallbackImage}"
+                 alt="${alt}"
+                 width="480"
+                 height="300"
+                 loading="lazy"
+                 decoding="async">
+            <span class="fertilizer-image-fallback" aria-hidden="true" hidden>${fallback}</span>
+        </div>
+    `;
+};
+
+const getCompleteFertilizerDetails = (fertilizer = {}) => ({
+    suitableCrops: fertilizer.suitableCrops || tr('fert.suitableCropsFallback'),
+    applicationMethod: fertilizer.applicationMethod || fertilizer.application || fertilizer.dosage || tr('fert.followLabel'),
+    benefits: fertilizer.benefits || fertilizer.why || fertilizer.description || tr('fert.benefitsFallback'),
+    usageInstructions: fertilizer.usageInstructions || fertilizer.application || fertilizer.dosage || tr('fert.followLabel'),
+    precautions: fertilizer.precautions || tr('fert.safeUseText')
+});
+
+const renderFertilizerCard = (fertilizer = {}) => {
+    const numericId = Number(fertilizer.id);
+    const trackingAttribute = Number.isInteger(numericId) && numericId > 0
+        ? `data-fertilizer-id="${numericId}"`
+        : '';
+    const searchableText = [
+        fertilizer.name,
+        fertilizer.type,
+        fertilizer.nutrients,
+        fertilizer.description
+    ].filter(Boolean).join(' ').toLowerCase();
+
+    return `
+        <article class="card fertilizer-data-card"
+                 ${trackingAttribute}
+                 data-route="${getFertilizerRoute(fertilizer)}"
+                 data-type="${escapeDashboardText(fertilizer.type)}"
+                 data-search="${escapeDashboardText(searchableText)}"
+                 role="link"
+                 tabindex="0"
+                 aria-label="${escapeDashboardText(`${tr('fert.viewDetails')}: ${fertilizer.name}`)}">
+            ${fertilizer.featured ? `<span class="fertilizer-featured-badge">${tr('fert.featured')}</span>` : ''}
+            ${getFertilizerVisual(fertilizer)}
+            <div class="card-header">
+                <h3>${escapeDashboardText(fertilizer.name)}</h3>
+                <span class="badge">${escapeDashboardText(fertilizer.type)}</span>
+            </div>
+            <div class="card-content">
+                <p>${escapeDashboardText(fertilizer.description)}</p>
+                <div class="info-row"><span class="info-label">${tr('fert.nutrients')}:</span> ${escapeDashboardText(fertilizer.nutrients)}</div>
+                <div class="info-row"><span class="info-label">${tr('fert.dosage')}:</span> ${escapeDashboardText(fertilizer.dosage)}</div>
+                <span class="btn fertilizer-details-button" aria-hidden="true">${tr('fert.viewDetails')}</span>
+            </div>
+        </article>
+    `;
+};
+
 const Pages = {
     home: (stats = {}) => `
         <header class="hero">
@@ -63,6 +178,12 @@ const Pages = {
                     <div class="icon-box" aria-hidden="true">&#127806;</div>
                     <h3>${tr('home.crop')}</h3>
                     <p>${tr('home.cropDesc')}</p>
+                </a>
+
+                <a href="#" data-route="market-prices" class="card market-price-home-card">
+                    <div class="icon-box" aria-hidden="true">&#8377;</div>
+                    <h3>${tr('home.marketPrices')}</h3>
+                    <p>${tr('home.marketPricesDesc')}</p>
                 </a>
 
                 <a href="#" data-route="fertilizer" class="card">
@@ -120,7 +241,7 @@ const Pages = {
                 </div>
             </header>
 
-            <section class="calendar-toolbar" aria-label="Calendar crop selection">
+            <section class="calendar-toolbar" aria-label="${tr('calendar.selectionLabel')}">
                 <label for="calendarCropSelect">
                     ${tr('calendar.choose')}
                     <select id="calendarCropSelect" disabled>
@@ -141,6 +262,127 @@ const Pages = {
                 <section id="calendarMonths" class="calendar-month-grid"></section>
                 <section id="calendarHistory" class="calendar-history"></section>
             </div>
+        </div>
+    `,
+
+    marketPrices: () => `
+        <div class="container market-price-page">
+            <header class="market-price-hero">
+                <div>
+                    <h1>${tr('market.title')}</h1>
+                    <p>${tr('market.desc')}</p>
+                </div>
+            </header>
+
+            <section id="marketPriceSummary" class="market-price-summary" hidden>
+                <div>
+                    <span>${tr('market.latestReport')}</span>
+                    <strong id="marketLatestDate">--</strong>
+                </div>
+                <div>
+                    <span>${tr('market.entries')}</span>
+                    <strong id="marketEntryCount">--</strong>
+                </div>
+                <div>
+                    <span>${tr('market.crops')}</span>
+                    <strong id="marketCropCount">--</strong>
+                </div>
+                <div>
+                    <span>${tr('market.markets')}</span>
+                    <strong id="marketCommitteeCount">--</strong>
+                </div>
+            </section>
+
+            <section class="market-price-filters" aria-label="${tr('market.filters')}">
+                <label>
+                    <span>${tr('market.date')}</span>
+                    <input id="marketDateFilter" type="date" disabled>
+                </label>
+                <label>
+                    <span>${tr('market.crop')}</span>
+                    <input id="marketCropFilter" type="search" placeholder="${tr('market.cropPlaceholder')}" disabled>
+                </label>
+                <label>
+                    <span>${tr('market.market')}</span>
+                    <input id="marketCommitteeFilter" type="search" list="marketCommitteeSuggestions" placeholder="${tr('market.marketPlaceholder')}" disabled>
+                    <datalist id="marketCommitteeSuggestions"></datalist>
+                </label>
+                <button id="clearMarketFilters" class="market-clear-btn" type="button" disabled>${tr('market.clear')}</button>
+                <button id="refreshMarketPrices" class="market-refresh-btn" type="button">${tr('market.refresh')}</button>
+                <button id="downloadMarketPricesPdf" class="market-pdf-btn" type="button" disabled>${tr('market.downloadPdf')}</button>
+            </section>
+
+            <div id="marketPriceStatus" class="market-price-status" role="status" aria-live="polite" hidden></div>
+
+            <section id="marketMonthChartSection" class="market-month-chart-card" hidden>
+                <div class="market-month-chart-heading">
+                    <div>
+                        <span class="market-chart-eyebrow">${tr('market.chartEyebrow')}</span>
+                        <h2>${tr('market.chartTitle')}</h2>
+                        <p>${tr('market.chartDescription')}</p>
+                    </div>
+                    <div class="market-chart-controls">
+                        <label class="market-chart-select-control" for="marketChartCrop">
+                            <span>${tr('market.chartChooseCrop')}</span>
+                            <select id="marketChartCrop" disabled>
+                                <option value="">${tr('market.chartCropPlaceholder')}</option>
+                            </select>
+                        </label>
+                        <label class="market-chart-select-control" for="marketChartCommittee">
+                            <span>${tr('market.chartChooseMarket')}</span>
+                            <select id="marketChartCommittee" disabled>
+                                <option value="">${tr('market.chartMarketPlaceholder')}</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+                <div id="marketChartPeriod" class="market-chart-period"></div>
+                <div id="marketChartStatus" class="market-chart-status" role="status" aria-live="polite">
+                    ${tr('market.chartSelectPrompt')}
+                </div>
+                <div id="marketChartPlot" class="market-chart-plot" hidden>
+                    <div class="market-line-chart-layout">
+                        <div class="market-chart-axis-label market-chart-y-label">${tr('market.chartYAxis')}</div>
+                        <div class="market-line-chart-scroll">
+                            <svg id="marketLineChart" class="market-line-chart" role="img" aria-label="${tr('market.chartAriaLabel')}"></svg>
+                        </div>
+                    </div>
+                    <div class="market-chart-axis-label market-chart-x-label">${tr('market.chartXAxis')}</div>
+                    <div id="marketChartLimitNotice" class="market-chart-limit-notice" hidden></div>
+                    <div id="marketChartLegend" class="market-chart-legend" aria-label="${tr('market.chartLegend')}"></div>
+                </div>
+                <div id="marketChartPointDetails" class="market-chart-point-details" role="status" aria-live="polite" hidden></div>
+            </section>
+
+            <section id="marketPriceResults" hidden>
+                <div class="market-price-result-bar">
+                    <strong id="marketResultCount"></strong>
+                    <span id="marketStaleNotice" hidden>${tr('market.stale')}</span>
+                </div>
+                <div class="market-price-table-wrap">
+                    <table class="market-price-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">${tr('market.date')}</th>
+                                <th scope="col">${tr('market.crop')}</th>
+                                <th scope="col">${tr('market.market')}</th>
+                                <th scope="col">${tr('market.variety')}</th>
+                                <th scope="col">${tr('market.unit')}</th>
+                                <th scope="col" class="number-column">${tr('market.arrivals')}</th>
+                                <th scope="col" class="number-column">${tr('market.minimum')}</th>
+                                <th scope="col" class="number-column">${tr('market.maximum')}</th>
+                                <th scope="col" class="number-column average-column">${tr('market.average')}</th>
+                            </tr>
+                        </thead>
+                        <tbody id="marketPriceRows"></tbody>
+                    </table>
+                </div>
+                <div id="marketPriceEmpty" class="market-price-empty" hidden>${tr('market.noResults')}</div>
+                <div class="market-load-more-wrap">
+                    <button id="loadMoreMarketPrices" class="market-load-more-btn" type="button" hidden>${tr('market.loadMore')}</button>
+                </div>
+                <p class="market-price-note">${tr('market.note')}</p>
+            </section>
         </div>
     `,
 
@@ -228,11 +470,14 @@ const Pages = {
             </div>
 
             <section id="diseaseResult" class="disease-result-panel" aria-live="polite" hidden>
+                <div class="disease-result-image-wrap">
+                    <img id="diseaseResultImage" alt="${tr('disease.resultImageAlt')}">
+                </div>
                 <div class="result-summary">
                     <div>
                         <span class="result-label">${tr('disease.prediction')}</span>
                         <h2 id="detectedDisease">--</h2>
-                        <p id="detectedCrop"></p>
+                        <p><span class="result-crop-label">${tr('disease.cropLabel')}:</span> <strong id="detectedCrop">--</strong></p>
                     </div>
                     <div class="confidence-box">
                         <span>${tr('disease.confidence')}</span>
@@ -242,8 +487,49 @@ const Pages = {
                 <div class="confidence-track" aria-hidden="true">
                     <span id="confidenceBar"></span>
                 </div>
+
+                <div id="diseaseTreatmentNotice" class="disease-treatment-notice"></div>
+
+                <div class="disease-information-grid">
+                    <section class="disease-information-card disease-description-card">
+                        <h3>${tr('disease.information')}</h3>
+                        <p id="diseaseDescription"></p>
+                    </section>
+                    <section class="disease-information-card">
+                        <h3>${tr('disease.symptoms')}</h3>
+                        <ul id="diseaseSymptoms"></ul>
+                    </section>
+                    <section class="disease-information-card">
+                        <h3>${tr('disease.causes')}</h3>
+                        <ul id="diseaseCauses"></ul>
+                    </section>
+                </div>
+
+                <section class="disease-nutrition-section">
+                    <div class="disease-section-heading">
+                        <div>
+                            <span class="result-label">${tr('disease.supportiveCare')}</span>
+                            <h3>${tr('disease.nutritionTitle')}</h3>
+                        </div>
+                        <span id="diseaseNutritionStatus" class="disease-nutrition-status"></span>
+                    </div>
+                    <div class="disease-nutrient-note">
+                        <strong>${tr('disease.nutrientAssessment')}</strong>
+                        <p id="diseaseNutrientDeficiency"></p>
+                    </div>
+                    <div id="diseaseFertilizerRecommendations" class="disease-fertilizer-grid"></div>
+                    <div id="diseaseNoFertilizer" class="disease-no-fertilizer" hidden>
+                        <span aria-hidden="true">&#128737;</span>
+                        <p>${tr('disease.noFertilizer')}</p>
+                    </div>
+                    <div class="disease-application-guidance">
+                        <h4>${tr('disease.applicationGuidance')}</h4>
+                        <p id="diseaseApplicationGuidance"></p>
+                    </div>
+                </section>
+
                 <div class="result-guidance">
-                    <h3>${tr('disease.nextSteps')}</h3>
+                    <h3>${tr('disease.prevention')}</h3>
                     <ul id="diseaseRecommendations"></ul>
                 </div>
             </section>
@@ -269,7 +555,7 @@ const Pages = {
                     `).join('')}
                 </div>
 
-                <select id="cropSeasonFilter" aria-label="Filter crops by season">
+                <select id="cropSeasonFilter" aria-label="${tr('crop.seasonFilter')}">
                     <option value="All">${tr('crop.allSeasons')}</option>
                     ${[...new Set(crops.map(crop => crop.season).filter(Boolean))].map(season => `
                         <option value="${escapeDashboardText(season)}">${escapeDashboardText(season)}</option>
@@ -279,7 +565,10 @@ const Pages = {
 
             <div class="grid">
                 ${crops.length ? crops.map(crop => `
-                    <div class="crop-card card" data-category="${escapeDashboardText(crop.category)}" data-season="${escapeDashboardText(crop.season)}">
+                    <div class="crop-card card"
+                         data-crop-id="${Number(crop.id)}"
+                         data-category="${escapeDashboardText(crop.category)}"
+                         data-season="${escapeDashboardText(crop.season)}">
                         <div class="card-image crop-card-visual" aria-hidden="true">${getCropIcon(crop)}</div>
                         <div class="card-content">
                             <h3>${escapeDashboardText(crop.name)}</h3>
@@ -297,7 +586,10 @@ const Pages = {
         </div>
     `,
 
-    fertilizer: (fertilizers = []) => `
+    fertilizer: (fertilizers = []) => {
+        const catalogFertilizers = getFertilizerCatalog(fertilizers);
+
+        return `
         <div class="container">
             <h1>${tr('fert.title')}</h1>
             <p class="description">
@@ -308,9 +600,9 @@ const Pages = {
                 <div class="search-box">
                     <input type="text" id="fertilizerSearch" placeholder="${tr('fert.search')}" />
                 </div>
-                <select id="fertilizerTypeFilter" aria-label="Filter fertilizers by type">
+                <select id="fertilizerTypeFilter" aria-label="${tr('fert.typeFilter')}">
                     <option value="All">${tr('common.allTypes')}</option>
-                    ${[...new Set(fertilizers.map(item => item.type).filter(Boolean))].map(type => `
+                    ${[...new Set(catalogFertilizers.map(item => item.type).filter(Boolean))].map(type => `
                         <option value="${escapeDashboardText(type)}">${escapeDashboardText(type)}</option>
                     `).join('')}
                 </select>
@@ -318,23 +610,9 @@ const Pages = {
 
             <h2>${tr('fert.common')}</h2>
             <div class="grid-2">
-                ${fertilizers.length ? fertilizers.map(fertilizer => `
-                    <div class="card fertilizer-data-card"
-                         data-fertilizer-id="${Number(fertilizer.id)}"
-                         data-type="${escapeDashboardText(fertilizer.type)}"
-                         data-search="${escapeDashboardText(`${fertilizer.name} ${fertilizer.nutrients}`.toLowerCase())}">
-                        <div class="fertilizer-card-visual" aria-hidden="true">${getFertilizerIcon(fertilizer)}</div>
-                        <div class="card-header">
-                            <h3>${escapeDashboardText(fertilizer.name)}</h3>
-                            <span class="badge">${escapeDashboardText(fertilizer.type)}</span>
-                        </div>
-                        <div class="card-content">
-                            <p>${escapeDashboardText(fertilizer.description)}</p>
-                            <div class="info-row"><span class="info-label">${tr('fert.nutrients')}:</span> ${escapeDashboardText(fertilizer.nutrients)}</div>
-                            <div class="info-row"><span class="info-label">${tr('fert.dosage')}:</span> ${escapeDashboardText(fertilizer.dosage)}</div>
-                        </div>
-                    </div>
-                `).join('') : `<div class="empty dashboard-empty">${tr('fert.empty')}</div>`}
+                ${catalogFertilizers.length
+                    ? catalogFertilizers.map(renderFertilizerCard).join('')
+                    : `<div class="empty dashboard-empty">${tr('fert.empty')}</div>`}
             </div>
             <div class="empty" id="noFertilizerResult" style="display: none;">${tr('fert.none')}</div>
 
@@ -372,7 +650,43 @@ const Pages = {
             </div>
 
         </div>
-    `,
+    `;
+    },
+
+    fertilizerDetail: (fertilizer = {}) => {
+        const details = getCompleteFertilizerDetails(fertilizer);
+        return `
+        <div class="container fertilizer-detail-page">
+            <a href="#" data-route="fertilizer" class="fertilizer-detail-back">${tr('fert.back')}</a>
+            <article class="fertilizer-detail-card">
+                <div class="fertilizer-detail-media">
+                    ${getFertilizerVisual(fertilizer)}
+                    <p>${fertilizerImageFiles[fertilizer.imageKey] ? tr('fert.photoNote') : tr('fert.photoUnavailable')}</p>
+                </div>
+                <div class="fertilizer-detail-content">
+                    ${fertilizer.featured ? `<span class="fertilizer-detail-featured">${tr('fert.featured')}</span>` : ''}
+                    <p class="fertilizer-detail-eyebrow">${tr('fert.detailsTitle')}</p>
+                    <h1>${escapeDashboardText(fertilizer.name)}</h1>
+                    <span class="badge">${escapeDashboardText(fertilizer.type)}</span>
+                    <p class="fertilizer-detail-description">${escapeDashboardText(fertilizer.description)}</p>
+                    <dl class="fertilizer-detail-list">
+                        <div><dt>${tr('fert.nutrients')}</dt><dd>${escapeDashboardText(fertilizer.nutrients)}</dd></div>
+                        <div><dt>${tr('fert.suitableCrops')}</dt><dd>${escapeDashboardText(details.suitableCrops)}</dd></div>
+                        <div><dt>${tr('fert.dosage')}</dt><dd>${escapeDashboardText(fertilizer.dosage)}</dd></div>
+                        <div><dt>${tr('fert.applicationMethod')}</dt><dd>${escapeDashboardText(details.applicationMethod)}</dd></div>
+                        <div><dt>${tr('fert.benefits')}</dt><dd>${escapeDashboardText(details.benefits)}</dd></div>
+                        <div><dt>${tr('fert.usageInstructions')}</dt><dd>${escapeDashboardText(details.usageInstructions)}</dd></div>
+                        <div><dt>${tr('fert.precautions')}</dt><dd>${escapeDashboardText(details.precautions)}</dd></div>
+                    </dl>
+                    <div class="fertilizer-detail-advice">
+                        <strong>${tr('fert.safeUse')}</strong>
+                        <p>${tr('fert.safeUseText')}</p>
+                    </div>
+                </div>
+            </article>
+        </div>
+    `;
+    },
 
     loans: (loans = []) => `
         <div class="container">
@@ -386,14 +700,14 @@ const Pages = {
                     <input type="text" id="loanSearch" placeholder="${tr('loan.search')}">
                 </div>
 
-                <select id="typeFilter">
+                <select id="typeFilter" aria-label="${tr('loan.typeFilter')}">
                     <option value="All">${tr('common.allTypes')}</option>
                     ${[...new Set(loans.map(loan => loan.type).filter(Boolean))].map(type => `
                         <option value="${escapeDashboardText(type)}">${escapeDashboardText(type)}</option>
                     `).join('')}
                 </select>
 
-                <select id="regionFilter">
+                <select id="regionFilter" aria-label="${tr('loan.regionFilter')}">
                     <option value="All">${tr('loan.allRegions')}</option>
                     ${[...new Set(loans.map(loan => loan.region).filter(Boolean))].map(region => `
                         <option value="${escapeDashboardText(region)}">${escapeDashboardText(region)}</option>
@@ -437,7 +751,10 @@ const Pages = {
             <div class="search-bar">
                 <input type="text" id="weatherLocation" placeholder="${tr('weather.city')}">
                 <button class="btn-primary" id="searchWeatherBtn">${tr('weather.search')}</button>
-                <button class="btn-primary" id="getCurrentLocationBtn" style="margin-left: 10px;">&#128205; ${tr('weather.location')}</button>
+                <button class="btn-primary weather-location-btn" id="getCurrentLocationBtn">
+                    <span class="weather-location-icon" aria-hidden="true">&#128205;</span>
+                    <span>${tr('weather.location')}</span>
+                </button>
             </div>
 
             <div id="weatherLoading" style="display: none; text-align: center; padding: 40px;">
@@ -452,7 +769,7 @@ const Pages = {
             <div id="weatherContent" class="weather-grid">
                 <div class="weather-main">
                     <div class="card">
-                        <h3>${tr('weather.current')} - <span id="cityName">Delhi</span></h3>
+                        <h3>${tr('weather.current')} - <span id="cityName">${tr('weather.defaultCity')}</span></h3>
                         <div class="current-weather">
                             <div>
                                 <div class="temperature" id="currentTemp">--&deg;C</div>
@@ -510,10 +827,10 @@ const Pages = {
         </div>
     `,
 
-    dataError: (message) => `
+    dataError: () => `
         <div class="container dashboard-data-state error-state">
             <h2>${tr('data.error')}</h2>
-            <p>${escapeDashboardText(message)}</p>
+            <p>${tr('data.errorDesc')}</p>
             <a href="#" data-route="home" class="btn">${tr('data.back')}</a>
         </div>
     `,

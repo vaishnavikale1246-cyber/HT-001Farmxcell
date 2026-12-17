@@ -53,6 +53,42 @@ AgriHelper is a comprehensive web-based platform that assists farmers with:
 - Interest rates, maximum loan amounts, and benefits
 - Helps farmers plan investments for seeds, fertilizers, and equipment
 
+### 5. Daily Market Price Module
+- Live crop prices from the Maharashtra State Agricultural Marketing Board (MSAMB)
+- Date, crop name, and market committee filters
+- Arrivals plus minimum, maximum, and average prices in the reported unit
+- Market records follow the user language, including complete English names for MSAMB crops, markets, grades, and units
+- A persistent 15-minute server cache; an expired cache is refreshed from MSAMB before it is shown, with the last good report used only during a source outage
+- A manual **Refresh live prices** action, remembered local-market filter, market autocomplete, compressed responses, and incremental table rendering
+- Optional `MARKET_PRICE_CACHE_SECONDS` environment variable to change the cache duration
+- PostgreSQL history snapshots are refreshed hourly while Flask is running; each report date is replaced transactionally so repeat runs do not create duplicates
+- `MARKET_PRICE_HISTORY_SYNC_SECONDS` changes the background interval (minimum 300 seconds); set `MARKET_PRICE_HISTORY_BACKGROUND_SYNC=0` to disable the worker
+- The market page lists up to 60 stored report dates from PostgreSQL; `MARKET_PRICE_HISTORY_DATES` can change that archive window
+- Older SQL dates are lazy-loaded only when selected, keeping the initial page fast; by default only two dates are included in the first response, and `MARKET_PRICE_LOADED_HISTORY_DATES` can change that
+
+Initialize or upgrade the history table once:
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app init-market-history
+```
+
+Run an immediate live sync manually (this is also suitable for Windows Task Scheduler):
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app sync-market-prices
+```
+
+Backfill missing Maharashtra market dates from Agmarknet (existing dates are
+preserved, so richer MSAMB snapshots are not overwritten):
+
+```powershell
+.\.venv\Scripts\python.exe -m flask --app app backfill-market-prices --from-date 2026-11-01
+```
+
+Agmarknet's public market-detail history provides arrivals and modal price but
+not daily minimum/maximum price. Those two fields remain blank for backfilled
+rows instead of being estimated.
+
 ## Expected Impact
 
 - ✅ Improved crop productivity and yield
@@ -65,7 +101,7 @@ AgriHelper is a comprehensive web-based platform that assists farmers with:
 
 - **Architecture**: Single Page Application (SPA)
 - **Frontend**: HTML5, CSS3, Vanilla JavaScript
-- **APIs**: OpenWeatherMap API for live weather data
+- **APIs**: OpenWeatherMap for weather and MSAMB for daily Maharashtra market prices
 - **Routing**: Client-side router
 - **Storage**: LocalStorage (for user authentication)
 - **Design**: Responsive, mobile-first approach
@@ -140,6 +176,35 @@ Verify the connection and available tables with:
 ```powershell
 .\.venv\Scripts\python.exe -m flask --app app check-db
 ```
+
+### Plant disease model
+
+The disease classifier is trained from the 38-class color-image collection in
+the [PlantVillage dataset](https://github.com/spMohanty/PlantVillage-Dataset).
+The downloaded images live under `data/` and are intentionally excluded from
+Git; the trained model and `models/disease_classes.json` are the runtime
+artifacts used by the website.
+
+To retrain after downloading the dataset:
+
+```powershell
+.\.venv\Scripts\python.exe -u train_disease_model.py
+```
+
+PlantVillage contains controlled-background leaf images. Treat predictions as
+guidance and confirm serious field problems with a local agricultural expert.
+
+The Flask worker preloads and traces the disease model in a background thread
+when the application starts. This removes TensorFlow/model initialization from
+the farmer's upload request; the readiness state is available to authenticated
+clients at `/api/disease-model-status`. Set `DISEASE_MODEL_PRELOAD=0` only for
+maintenance commands that must avoid loading TensorFlow.
+
+Each prediction is enriched by `disease_guidance.py` with localized symptoms,
+causes, prevention, and conservative nutrient support. Fertilizer cards appear
+only for conditional, test-guided cases; fertilizer is never presented as a
+cure for fungal, bacterial, viral, or mite damage. See
+`DISEASE_GUIDANCE_SOURCES.md` for the maintenance and sourcing notes.
 
 ### Quick Start
 1. Clone the repository:

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AgriHelper - Redirecting...</title>
     <meta http-equiv="refresh" content="0; url=app.html">
+    <link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
     <link rel="stylesheet" href="main.css">
     <link rel="stylesheet" href="auth.css">
     <link rel="stylesheet" href="style.css">
@@ -32,6 +33,13 @@
         .redirect-message h1 {
             color: #2e7d32;
             margin-bottom: 20px;
+        }
+        .redirect-logo {
+            display: block;
+            width: 170px;
+            height: auto;
+            margin: 0 auto 12px;
+            object-fit: contain;
         }
         .redirect-message p {
             color: #666;
@@ -68,7 +76,8 @@
 
 <body>
     <div class="redirect-message">
-        <h1>🌿 AgriHelper</h1>
+        <img class="redirect-logo" src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo">
+        <h1>AgriHelper</h1>
         <p>Redirecting to the application...</p>
         <div class="spinner"></div>
         <p><a href="app.html">Click here if not redirected automatically</a></p>

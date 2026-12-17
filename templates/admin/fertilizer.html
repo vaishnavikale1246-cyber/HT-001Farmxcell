@@ -7,6 +7,8 @@
 
     <title>Manage Fertilizers - AgriHelper</title>
 
+    <link rel="icon" href="/static/images/agrihelper-logo.svg" type="image/svg+xml">
+
     <link rel="stylesheet"
           href="{{ url_for('uploaded_css', filename='admin.css') }}">
 </head>
@@ -15,7 +17,10 @@
 
 <div class="sidebar">
 
-    <h2>🌱 AgriHelper</h2>
+    <div class="sidebar-brand">
+        <img class="admin-brand-logo" src="/static/images/agrihelper-logo.svg" alt="AgriHelper logo">
+        <span>AgriHelper</span>
+    </div>
 
     <a href="{{ url_for('dashboard') }}">Dashboard</a>
     <a href="{{ url_for('manage_crops') }}">🌾 Manage Crops</a>

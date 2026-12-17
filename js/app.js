@@ -2,6 +2,50 @@
 
 const uiText = (key) => window.AgriI18n?.t(key) || key;
 
+const isFarmerLoggedIn = () => Boolean(
+    window.AGRIHELPER_SESSION?.loggedIn
+    && window.AGRIHELPER_SESSION?.role === 'user'
+);
+
+let registrationGatePreviousFocus = null;
+
+const showRegistrationGate = () => {
+    const gate = document.getElementById('registrationGate');
+    if (!gate || isFarmerLoggedIn()) return;
+
+    registrationGatePreviousFocus = document.activeElement;
+    gate.hidden = false;
+    document.body.classList.add('registration-gate-open');
+    gate.querySelector('.registration-gate-register')?.focus();
+};
+
+const hideRegistrationGate = () => {
+    const gate = document.getElementById('registrationGate');
+    if (!gate || gate.hidden) return;
+
+    gate.hidden = true;
+    document.body.classList.remove('registration-gate-open');
+    registrationGatePreviousFocus?.focus?.();
+    registrationGatePreviousFocus = null;
+};
+
+const showLanguageWelcome = () => {
+    const welcome = document.getElementById('languageWelcome');
+    if (!welcome || window.AgriI18n?.hasExplicitPreference) return;
+
+    welcome.hidden = false;
+    document.body.classList.add('language-welcome-open');
+    welcome.querySelector('[data-language-choice="en"]')?.focus();
+};
+
+const hideLanguageWelcome = () => {
+    const welcome = document.getElementById('languageWelcome');
+    if (!welcome) return;
+
+    welcome.hidden = true;
+    document.body.classList.remove('language-welcome-open');
+};
+
 // Router for SPA navigation
 class Router {
     constructor() {
@@ -14,18 +58,26 @@ class Router {
     }
 
     navigate(path) {
+        if (path !== 'home' && !isFarmerLoggedIn()) {
+            showRegistrationGate();
+            return false;
+        }
+
         if (this.routes[path]) {
             this.currentRoute = path;
             this.routes[path]();
             this.updateActiveNav(path);
             window.scrollTo(0, 0);
+            return true;
         }
+        return false;
     }
 
     updateActiveNav(path) {
+        const activePath = path.startsWith('fertilizer-item-') ? 'fertilizer' : path;
         document.querySelectorAll('.nav-links a').forEach(link => {
             link.classList.remove('active');
-            if (link.getAttribute('data-route') === path) {
+            if (link.getAttribute('data-route') === activePath) {
                 link.classList.add('active');
             }
         });
@@ -36,32 +88,72 @@ class Router {
 const router = new Router();
 
 const dashboardDataService = {
+    value: null,
+    loadedAt: 0,
+    pending: null,
+    maxAge: 5 * 60 * 1000,
+
     async load() {
-        const response = await fetch('/api/dashboard-data', {
-            headers: { 'Accept': 'application/json' },
-            cache: 'no-store'
-        });
-        const data = await response.json().catch(() => ({}));
+        if (this.value && Date.now() - this.loadedAt < this.maxAge) return this.value;
+        if (this.pending) return this.pending;
 
-        if (!response.ok) {
-            throw new Error(data.error || 'The server could not load the latest information.');
+        this.pending = (async () => {
+            const language = window.AgriI18n?.current || 'en';
+            const response = await fetch(`/api/dashboard-data?language=${encodeURIComponent(language)}`, {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                throw new Error(data.error || 'The server could not load the latest information.');
+            }
+
+            this.value = data;
+            this.loadedAt = Date.now();
+            return data;
+        })();
+
+        try {
+            return await this.pending;
+        } finally {
+            this.pending = null;
         }
+    },
 
-        return data;
+    clear() {
+        this.value = null;
+        this.loadedAt = 0;
     }
 };
 
 const dashboardStatsService = {
+    value: null,
+    loadedAt: 0,
+    pending: null,
+    maxAge: 5 * 60 * 1000,
+
     async load() {
-        const response = await fetch('/api/dashboard-stats', {
-            headers: { 'Accept': 'application/json' },
-            cache: 'no-store'
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-            throw new Error(data.error || 'Dashboard totals could not be loaded.');
+        if (this.value && Date.now() - this.loadedAt < this.maxAge) return this.value;
+        if (this.pending) return this.pending;
+
+        this.pending = (async () => {
+            const response = await fetch('/api/dashboard-stats', {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(data.error || 'Dashboard totals could not be loaded.');
+            }
+            this.value = data;
+            this.loadedAt = Date.now();
+            return data;
+        })();
+
+        try {
+            return await this.pending;
+        } finally {
+            this.pending = null;
         }
-        return data;
     }
 };
 
@@ -126,6 +218,9 @@ class AuthManager {
     }
 
     logout() {
+        if (typeof WeatherController !== 'undefined') {
+            WeatherController.stopLocationTracking();
+        }
         localStorage.removeItem('isLoggedIn');
         localStorage.removeItem('username');
 
@@ -202,6 +297,7 @@ class ContentManager {
 
         // Crop filter functionality
         this.initCropFilters();
+        this.initFertilizerImages();
         this.initFertilizerFilters();
         this.initFertilizerTracking();
         this.initLoanFilters();
@@ -211,6 +307,9 @@ class ContentManager {
         this.initDiseaseDetection();
         if (router.currentRoute === 'calendar' && typeof CalendarController !== 'undefined') {
             CalendarController.init();
+        }
+        if (router.currentRoute === 'market-prices' && typeof MarketPriceController !== 'undefined') {
+            MarketPriceController.init();
         }
     }
 
@@ -386,6 +485,108 @@ class ContentManager {
             status.className = 'disease-status';
         });
 
+        const replaceTextList = (elementId, items = []) => {
+            const list = document.getElementById(elementId);
+            if (!list) return;
+            list.replaceChildren();
+            items.forEach(text => {
+                const item = document.createElement('li');
+                item.textContent = text;
+                list.appendChild(item);
+            });
+        };
+
+        const fertilizerImages = {
+            npk: '/static/images/fertilizers/npk-iffco.png',
+            zinc: '/static/images/fertilizers/zinc-iffco.png'
+        };
+
+        const renderDiseaseFertilizers = (fertilizers = []) => {
+            const container = document.getElementById('diseaseFertilizerRecommendations');
+            const emptyState = document.getElementById('diseaseNoFertilizer');
+            if (!container || !emptyState) return;
+
+            container.replaceChildren();
+            emptyState.hidden = fertilizers.length > 0;
+
+            fertilizers.forEach(fertilizer => {
+                const card = document.createElement('article');
+                card.className = 'disease-fertilizer-card';
+
+                const detailFertilizer = {
+                    ...fertilizer,
+                    id: `disease-${fertilizer.detailKey || fertilizer.imageKey || fertilizer.name}`,
+                    description: fertilizer.why,
+                    applicationMethod: fertilizer.application,
+                    benefits: fertilizer.benefits || fertilizer.why,
+                    usageInstructions: fertilizer.usageInstructions || fertilizer.application
+                };
+                const detailRoute = getFertilizerRoute(detailFertilizer);
+                router.register(detailRoute, () => {
+                    contentManager.render(Pages.fertilizerDetail(detailFertilizer));
+                });
+
+                const visual = document.createElement('div');
+                visual.className = 'disease-fertilizer-visual';
+                const imagePath = fertilizerImages[fertilizer.imageKey];
+                if (imagePath) {
+                    const image = document.createElement('img');
+                    image.src = imagePath;
+                    image.alt = `${fertilizer.name} ${uiText('disease.fertilizerImage')}`;
+                    image.loading = 'lazy';
+                    image.decoding = 'async';
+                    image.addEventListener('error', () => {
+                        image.remove();
+                        visual.textContent = '🌱';
+                        visual.classList.add('image-unavailable');
+                    }, { once: true });
+                    visual.appendChild(image);
+                } else {
+                    visual.textContent = '🌱';
+                    visual.classList.add('image-unavailable');
+                }
+
+                const content = document.createElement('div');
+                content.className = 'disease-fertilizer-content';
+                const heading = document.createElement('div');
+                heading.className = 'disease-fertilizer-heading';
+                const name = document.createElement('h4');
+                name.textContent = fertilizer.name;
+                const type = document.createElement('span');
+                type.textContent = fertilizer.type;
+                heading.append(name, type);
+
+                const details = [
+                    [uiText('disease.nutrients'), fertilizer.nutrients],
+                    [uiText('disease.dosage'), fertilizer.dosage],
+                    [uiText('disease.whyRecommended'), fertilizer.why],
+                    [uiText('disease.applicationMethod'), fertilizer.application],
+                    [uiText('disease.precautions'), fertilizer.precautions]
+                ];
+                content.appendChild(heading);
+                details.forEach(([label, value]) => {
+                    const row = document.createElement('div');
+                    row.className = 'disease-fertilizer-detail';
+                    const strong = document.createElement('strong');
+                    strong.textContent = label;
+                    const paragraph = document.createElement('p');
+                    paragraph.textContent = value;
+                    row.append(strong, paragraph);
+                    content.appendChild(row);
+                });
+
+                const detailsButton = document.createElement('a');
+                detailsButton.href = '#';
+                detailsButton.className = 'btn disease-fertilizer-details-button';
+                detailsButton.dataset.route = detailRoute;
+                detailsButton.textContent = uiText('disease.viewFertilizerDetails');
+                content.appendChild(detailsButton);
+
+                card.append(visual, content);
+                container.appendChild(card);
+            });
+        };
+
         form.addEventListener('submit', async (event) => {
             event.preventDefault();
             const file = capturedFile || imageInput.files[0];
@@ -401,7 +602,8 @@ class ContentManager {
                 const formData = new FormData();
                 formData.append('image', file);
 
-                const response = await fetch('/detect-disease', {
+                const language = window.AgriI18n?.current || 'en';
+                const response = await fetch(`/detect-disease?language=${encodeURIComponent(language)}`, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json' },
                     body: formData
@@ -413,17 +615,28 @@ class ContentManager {
                 }
 
                 document.getElementById('detectedDisease').textContent = data.disease;
-                document.getElementById('detectedCrop').textContent = `${uiText('disease.cropLabel')}: ${data.crop}`;
+                document.getElementById('detectedCrop').textContent = data.crop;
                 document.getElementById('diseaseConfidence').textContent = `${data.confidence.toFixed(1)}%`;
                 document.getElementById('confidenceBar').style.width = `${Math.min(data.confidence, 100)}%`;
 
-                const recommendationList = document.getElementById('diseaseRecommendations');
-                recommendationList.replaceChildren();
-                data.recommendations.forEach((recommendation) => {
-                    const item = document.createElement('li');
-                    item.textContent = recommendation;
-                    recommendationList.appendChild(item);
-                });
+                const resultImage = document.getElementById('diseaseResultImage');
+                resultImage.src = previewImage.src;
+                document.getElementById('diseaseDescription').textContent = data.description;
+                document.getElementById('diseaseTreatmentNotice').textContent = data.treatmentNotice;
+                document.getElementById('diseaseNutrientDeficiency').textContent = data.nutrientDeficiency;
+                document.getElementById('diseaseApplicationGuidance').textContent = data.applicationGuidance;
+
+                replaceTextList('diseaseSymptoms', data.symptoms);
+                replaceTextList('diseaseCauses', data.causes);
+                replaceTextList('diseaseRecommendations', data.prevention || data.recommendations);
+                renderDiseaseFertilizers(data.fertilizers);
+
+                const nutritionStatus = document.getElementById('diseaseNutritionStatus');
+                const nutritionStatusKey = ['conditional', 'not_recommended'].includes(data.nutritionStatus)
+                    ? data.nutritionStatus
+                    : 'not_recommended';
+                nutritionStatus.className = `disease-nutrition-status ${nutritionStatusKey}`;
+                nutritionStatus.textContent = uiText(`disease.nutritionStatus.${nutritionStatusKey}`);
 
                 resultPanel.classList.toggle('healthy-result', data.healthy);
                 resultPanel.hidden = false;
@@ -454,7 +667,15 @@ class ContentManager {
                 const query = searchInput.value.trim();
                 if (query.length >= 2) {
                     searchTimer = setTimeout(() => {
-                        farmerAnalytics.track('crop_search', { details: { query } });
+                        const matches = Array.from(document.querySelectorAll('.crop-card'))
+                            .filter(card => card.style.display !== 'none');
+                        const cropId = matches.length === 1
+                            ? Number(matches[0].dataset.cropId)
+                            : null;
+                        farmerAnalytics.track(
+                            'crop_search',
+                            Number.isInteger(cropId) && cropId > 0 ? { crop_id: cropId } : {}
+                        );
                     }, 700);
                 }
             });
@@ -515,12 +736,36 @@ class ContentManager {
                 const query = searchInput.value.trim();
                 if (query.length >= 2) {
                     searchTimer = setTimeout(() => {
-                        farmerAnalytics.track('fertilizer_search', { details: { query } });
+                        const matches = Array.from(document.querySelectorAll('.fertilizer-data-card'))
+                            .filter(card => card.style.display !== 'none');
+                        const fertilizerId = matches.length === 1
+                            ? Number(matches[0].dataset.fertilizerId)
+                            : null;
+                        farmerAnalytics.track(
+                            'fertilizer_search',
+                            Number.isInteger(fertilizerId) && fertilizerId > 0
+                                ? { fertilizer_id: fertilizerId }
+                                : {}
+                        );
                     }, 700);
                 }
             });
         }
         typeFilter?.addEventListener('change', () => this.filterFertilizers());
+    }
+
+    initFertilizerImages() {
+        document.querySelectorAll('.fertilizer-card-image').forEach(image => {
+            image.addEventListener('error', () => {
+                const fallbackPath = image.dataset.fallbackSrc;
+                if (fallbackPath && !image.src.endsWith(fallbackPath)) {
+                    image.src = fallbackPath;
+                    image.closest('.fertilizer-card-visual')?.classList.add('fertilizer-card-fallback');
+                    return;
+                }
+                image.hidden = true;
+            });
+        });
     }
 
     filterFertilizers() {
@@ -533,7 +778,7 @@ class ContentManager {
             const matchesSearch = (card.dataset.search || '').includes(search);
             const matchesType = type === 'All' || card.dataset.type === type;
             const visible = matchesSearch && matchesType;
-            card.style.display = visible ? 'block' : 'none';
+            card.style.display = visible ? '' : 'none';
             if (visible) visibleCount++;
         });
 
@@ -673,6 +918,25 @@ const contentManager = new ContentManager();
 
 // Initialize app
 document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-language-choice]').forEach(button => {
+        button.addEventListener('click', async () => {
+            const language = button.dataset.languageChoice;
+            const options = document.querySelectorAll('[data-language-choice]');
+            options.forEach(option => { option.disabled = true; });
+            await window.AgriI18n?.setLanguage(language);
+            hideLanguageWelcome();
+        });
+    });
+    showLanguageWelcome();
+
+    document.querySelectorAll('[data-close-registration-gate]').forEach(control => {
+        control.addEventListener('click', hideRegistrationGate);
+    });
+
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') hideRegistrationGate();
+    });
+
     const renderHome = async () => {
         contentManager.render(Pages.home());
         try {
@@ -700,10 +964,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
 
+            if (dataKey === 'fertilizers') {
+                getFertilizerCatalog(data.fertilizers || []).forEach(fertilizer => {
+                    router.register(getFertilizerRoute(fertilizer), () => {
+                        contentManager.render(Pages.fertilizerDetail(fertilizer));
+                    });
+                });
+            }
+
             contentManager.render(pageRenderer(data[dataKey] || []));
         } catch (error) {
             if (router.currentRoute === routeName) {
-                contentManager.render(Pages.dataError(error.message));
+                contentManager.render(Pages.dataError());
             }
         }
     };
@@ -711,6 +983,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Register routes
     router.register('home', renderHome);
     router.register('crops', () => renderLiveModule('crops', 'crops', 'crops', Pages.crops));
+    router.register('market-prices', () => contentManager.render(Pages.marketPrices()));
     router.register('calendar', () => contentManager.render(Pages.calendar()));
     router.register('disease', () => contentManager.render(Pages.disease()));
     router.register('fertilizer', () => renderLiveModule('fertilizer', 'fertilizers', 'fertilizers', Pages.fertilizer));
@@ -723,7 +996,7 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
             e.stopPropagation();
             const route = link.getAttribute('data-route');
-            router.navigate(route);
+            if (!router.navigate(route)) return;
 
             if (route.startsWith('crop-db-')) {
                 farmerAnalytics.track('crop_view', { crop_id: Number(route.replace('crop-db-', '')) });
@@ -735,12 +1008,47 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    document.addEventListener('agrihelper:languagechange', () => {
-        router.navigate(router.currentRoute || 'home');
+    document.addEventListener('keydown', (event) => {
+        const routeCard = event.target.closest?.('[data-route][role="link"]');
+        if (!routeCard || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        router.navigate(routeCard.dataset.route);
     });
 
-    // Load initial page
-    router.navigate('home');
+    document.addEventListener('agrihelper:languagechange', () => {
+        dashboardDataService.clear();
+        const nextRoute = router.currentRoute?.startsWith('fertilizer-item-')
+            ? 'fertilizer'
+            : (router.currentRoute || 'home');
+        router.navigate(nextRoute);
+    });
+
+    // Load a requested dashboard section (for example /disease redirects here)
+    // while keeping the normal dashboard default unchanged.
+    const requestedSection = new URLSearchParams(window.location.search).get('section');
+    router.navigate(router.routes[requestedSection] ? requestedSection : 'home');
+
+    if (
+        window.AGRIHELPER_SESSION?.loggedIn
+        && window.AGRIHELPER_SESSION?.role === 'user'
+        && typeof WeatherController !== 'undefined'
+    ) {
+        WeatherController.startLocationTracking();
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                WeatherController.stopLocationTracking();
+            } else {
+                WeatherController.startLocationTracking();
+            }
+        });
+    }
+});
+
+window.addEventListener('beforeunload', () => {
+    if (typeof WeatherController !== 'undefined') {
+        WeatherController.stopLocationTracking();
+    }
 });
 
 

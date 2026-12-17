@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgriHelper — Project Information</title>
+  <style>
+    :root {
+      --forest: #174f2a;
+      --leaf: #2f7d45;
+      --sprout: #68a95b;
+      --mint: #eaf4e8;
+      --cream: #fbfaf4;
+      --ink: #1f2b24;
+      --muted: #5f6f64;
+      --line: #d7e1d5;
+      --amber: #c77b16;
+      --blue: #2f6582;
+    }
+
+    * { box-sizing: border-box; }
+
+    @page { size: A4; margin: 0; }
+
+    body {
+      margin: 0;
+      background: #dfe7df;
+      color: var(--ink);
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 10pt;
+      line-height: 1.44;
+    }
+
+    .page {
+      position: relative;
+      width: 210mm;
+      height: 297mm;
+      margin: 10mm auto;
+      padding: 15mm 16mm 14mm;
+      overflow: hidden;
+      background: var(--cream);
+      box-shadow: 0 7px 28px rgba(22, 60, 34, .16);
+      page-break-after: always;
+    }
+
+    .page:last-child { page-break-after: auto; }
+
+    .page::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 5mm;
+      background: linear-gradient(90deg, var(--forest), var(--leaf), #8eba61);
+    }
+
+    .footer {
+      position: absolute;
+      left: 16mm;
+      right: 16mm;
+      bottom: 7mm;
+      display: flex;
+      justify-content: space-between;
+      border-top: 1px solid var(--line);
+      padding-top: 2.2mm;
+      color: var(--muted);
+      font-size: 7.5pt;
+    }
+
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { font-size: 30pt; line-height: 1.06; color: var(--forest); letter-spacing: -.6pt; }
+    h2 { font-size: 19pt; line-height: 1.15; color: var(--forest); margin-bottom: 5mm; }
+    h3 { font-size: 11.5pt; color: var(--leaf); margin-bottom: 1.5mm; }
+    p { margin-bottom: 3mm; }
+    ul, ol { margin: 1.5mm 0 3mm 5mm; padding-left: 4mm; }
+    li { margin-bottom: 1.1mm; }
+    strong { color: #173d24; }
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 8.2pt;
+      background: #edf2eb;
+      color: #173d24;
+      padding: .2mm 1mm;
+      border-radius: 2px;
+    }
+
+    .kicker {
+      color: var(--leaf);
+      font-weight: 700;
+      letter-spacing: 1.4pt;
+      text-transform: uppercase;
+      font-size: 8.5pt;
+      margin-bottom: 3mm;
+    }
+
+    .lede { font-size: 12pt; line-height: 1.55; color: #34483a; }
+    .small { font-size: 8.3pt; color: var(--muted); }
+    .muted { color: var(--muted); }
+
+    .cover {
+      background:
+        radial-gradient(circle at 90% 14%, rgba(134, 187, 101, .23) 0 29mm, transparent 30mm),
+        radial-gradient(circle at 7% 92%, rgba(47, 125, 69, .13) 0 34mm, transparent 35mm),
+        var(--cream);
+    }
+
+    .cover::before { height: 10mm; }
+    .cover-logo { width: 32mm; height: 32mm; object-fit: contain; margin: 16mm 0 12mm; }
+    .cover h1 { font-size: 41pt; max-width: 160mm; margin-bottom: 5mm; }
+    .cover .subtitle { font-size: 17pt; color: var(--leaf); margin-bottom: 12mm; }
+
+    .cover-card {
+      max-width: 156mm;
+      padding: 8mm;
+      border: 1px solid #c9dbc6;
+      border-left: 5px solid var(--leaf);
+      background: rgba(255, 255, 255, .72);
+      border-radius: 4px;
+      font-size: 12pt;
+    }
+
+    .cover-meta {
+      position: absolute;
+      left: 16mm;
+      bottom: 19mm;
+      display: grid;
+      grid-template-columns: auto auto;
+      gap: 2.5mm 8mm;
+      color: var(--muted);
+      font-size: 9pt;
+    }
+
+    .cover-meta dt { font-weight: 700; color: var(--forest); }
+    .cover-meta dd { margin: 0; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; }
+
+    .card {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,.76);
+      border-radius: 4px;
+      padding: 4mm;
+      break-inside: avoid;
+    }
+
+    .card.tint { background: var(--mint); }
+    .card.amber { border-left: 4px solid var(--amber); }
+    .card.blue { border-left: 4px solid var(--blue); }
+
+    .metric-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; margin: 5mm 0; }
+    .metric {
+      min-height: 26mm;
+      padding: 4mm 3mm;
+      background: var(--forest);
+      color: white;
+      border-radius: 4px;
+      text-align: center;
+    }
+    .metric b { display: block; color: white; font-size: 19pt; line-height: 1.1; }
+    .metric span { font-size: 7.7pt; opacity: .84; }
+
+    .feature-table, .plain-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 8.5pt;
+    }
+
+    .feature-table th, .feature-table td,
+    .plain-table th, .plain-table td {
+      border-bottom: 1px solid var(--line);
+      padding: 2.3mm 2mm;
+      vertical-align: top;
+      text-align: left;
+    }
+
+    .feature-table th, .plain-table th {
+      color: white;
+      background: var(--forest);
+      font-size: 8pt;
+      text-transform: uppercase;
+      letter-spacing: .4pt;
+    }
+
+    .feature-table td:first-child { width: 31mm; font-weight: 700; color: var(--forest); }
+    .feature-table td:nth-child(2) { width: 62mm; }
+
+    .architecture {
+      margin: 4mm 0 6mm;
+      display: grid;
+      grid-template-columns: 1fr 8mm 1.35fr 8mm 1fr;
+      align-items: stretch;
+      gap: 2mm;
+    }
+
+    .arch-column { display: grid; gap: 3mm; }
+    .arch-box {
+      padding: 4mm;
+      border: 1px solid #c7d9c4;
+      background: white;
+      border-radius: 4px;
+      min-height: 25mm;
+    }
+    .arch-box.core { background: var(--forest); color: white; border-color: var(--forest); }
+    .arch-box.core h3, .arch-box.core strong { color: white; }
+    .arch-box p { margin: 0; font-size: 8.3pt; }
+    .arrow { display: flex; align-items: center; justify-content: center; color: var(--leaf); font-size: 20pt; font-weight: 700; }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 2mm;
+      margin: 4mm 0;
+      counter-reset: flow;
+    }
+    .flow div {
+      position: relative;
+      min-height: 26mm;
+      padding: 8mm 3mm 3mm;
+      border: 1px solid var(--line);
+      background: white;
+      border-radius: 3px;
+      font-size: 8pt;
+    }
+    .flow div::before {
+      counter-increment: flow;
+      content: counter(flow);
+      position: absolute;
+      top: 2mm;
+      left: 3mm;
+      color: white;
+      background: var(--leaf);
+      width: 5mm;
+      height: 5mm;
+      line-height: 5mm;
+      border-radius: 50%;
+      text-align: center;
+      font-weight: 700;
+      font-size: 7pt;
+    }
+
+    .stack-list { display: grid; grid-template-columns: 33mm 1fr; gap: 0; border-top: 1px solid var(--line); }
+    .stack-list dt, .stack-list dd { margin: 0; padding: 2.3mm 1mm; border-bottom: 1px solid var(--line); }
+    .stack-list dt { font-weight: 700; color: var(--forest); }
+
+    .code-block {
+      white-space: pre-wrap;
+      font: 7.6pt/1.45 Consolas, "Courier New", monospace;
+      color: #eaf4e8;
+      background: #183526;
+      padding: 4mm;
+      border-radius: 4px;
+      margin: 2mm 0 4mm;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: .7mm 2mm;
+      margin: 0 1mm 1mm 0;
+      border-radius: 10mm;
+      background: #dcebd9;
+      color: var(--forest);
+      font-size: 7.5pt;
+      font-weight: 700;
+    }
+
+    .callout {
+      margin: 4mm 0;
+      padding: 4mm 5mm;
+      border-left: 4px solid var(--leaf);
+      background: var(--mint);
+      border-radius: 0 4px 4px 0;
+    }
+
+    .risk-list { display: grid; grid-template-columns: 24mm 1fr; gap: 2mm 4mm; align-items: start; }
+    .risk-list .level { padding: 1mm 2mm; border-radius: 3px; color: white; text-align: center; font-weight: 700; font-size: 7.5pt; }
+    .high { background: #a34437; }
+    .medium { background: var(--amber); }
+    .low { background: var(--blue); }
+
+    .source-list { font-size: 8.2pt; columns: 2; column-gap: 8mm; }
+    .source-list li { break-inside: avoid; margin-bottom: 2mm; }
+
+    @media print {
+      body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .page { margin: 0; box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <section class="page cover">
+    <img class="cover-logo" src="../static/images/agrihelper-logo.svg" alt="AgriHelper logo">
+    <div class="kicker">HT-001Farmxcell</div>
+    <h1>AgriHelper</h1>
+    <div class="subtitle">Smart Crop &amp; Farming Assistant</div>
+    <div class="cover-card">
+      A web platform that brings crop knowledge, fertilizer guidance, live weather,
+      Maharashtra market prices, crop calendars, government loan information, and
+      AI-assisted plant-disease screening into one farmer-focused experience.
+    </div>
+    <dl class="cover-meta">
+      <dt>Document</dt><dd>Project Information Report</dd>
+      <dt>Prepared</dt><dd>17 December 2026</dd>
+      <dt>Repository</dt><dd>vaishnavikale1246-cyber/HT-001Farmxcell</dd>
+      <dt>Basis</dt><dd>Current repository code and documentation</dd>
+    </dl>
+  </section>
+
+  <section class="page">
+    <div class="kicker">01 · Executive summary</div>
+    <h2>One platform for practical farm decisions</h2>
+    <p class="lede">
+      AgriHelper is a responsive, multilingual farming-information application aimed at
+      reducing the friction farmers face when moving between crop advice, local conditions,
+      market information, finance, and disease guidance. The current implementation is a
+      Flask-backed single-page web application with PostgreSQL persistence and a bundled
+      TensorFlow image classifier.
+    </p>
+
+    <div class="metric-row">
+      <div class="metric"><b>7</b><span>farmer-facing decision modules</span></div>
+      <div class="metric"><b>3</b><span>interface languages: English, Hindi, Marathi</span></div>
+      <div class="metric"><b>38</b><span>PlantVillage model classes</span></div>
+      <div class="metric"><b>20/20</b><span>repository tests passing on 17 Dec 2026</span></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card tint">
+        <h3>Problem addressed</h3>
+        <ul>
+          <li>Agricultural information is scattered across different sources.</li>
+          <li>Weather, prices, and crop schedules are time-sensitive.</li>
+          <li>Fertilizer misuse can raise cost and harm crops.</li>
+          <li>Loan schemes and technical guidance can be difficult to navigate.</li>
+          <li>Early disease symptoms are hard to interpret without local expertise.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Proposed value</h3>
+        <ul>
+          <li>A single dashboard designed around farmer tasks.</li>
+          <li>Searchable, translated reference information.</li>
+          <li>Live and historical market-price context for Maharashtra.</li>
+          <li>Weather-aware alerts and calendar planning.</li>
+          <li>Photo-based screening supported by conservative treatment guidance.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Current status.</strong> The repository is a substantial development prototype,
+      not a finished production deployment. Core features exist and automated tests pass,
+      but deployment hardening, baseline database provisioning, security controls, field
+      validation, and operational monitoring remain important before public use.
+    </div>
+
+    <h3>Primary audiences</h3>
+    <p>
+      Farmers and farm advisors are the main users. Administrators maintain crop,
+      fertilizer, loan, calendar, and translation data and can review aggregated activity.
+      The responsive interface is designed for desktop and mobile browsers.
+    </p>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>2</span></div>
+  </section>
+
+  <section class="page">
+    <div class="kicker">02 · Product capabilities</div>
+    <h2>What the application currently provides</h2>
+    <table class="feature-table">
+      <thead>
+        <tr><th>Module</th><th>User value</th><th>Current implementation</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Crop information</td>
+          <td>Find suitable crops and understand seasons, soil, water, duration, yield, diseases, and practices.</td>
+          <td>PostgreSQL-backed crop catalog with search, category filtering, detail pages, translations, and admin maintenance.</td>
+        </tr>
+        <tr>
+          <td>Fertilizer guidance</td>
+          <td>Understand nutrients, dosage, timing, application methods, benefits, and precautions.</td>
+          <td>Searchable catalog with localized content, product imagery, detail views, and administrator-managed records.</td>
+        </tr>
+        <tr>
+          <td>Weather intelligence</td>
+          <td>Plan irrigation, spraying, and crop protection around current conditions and forecasts.</td>
+          <td>Browser-side Open-Meteo forecast and geocoding calls, GPS lookup, five-day view, saved location, and rule-based farm alerts.</td>
+        </tr>
+        <tr>
+          <td>Government loans</td>
+          <td>Compare financial-support options, eligibility context, rates, benefits, and application information.</td>
+          <td>Database-backed loan catalog with filtering, translated fields, and administrator maintenance.</td>
+        </tr>
+        <tr>
+          <td>Market prices</td>
+          <td>Review arrivals and minimum, maximum, and average prices by crop, market, and date.</td>
+          <td>Live MSAMB ingestion, persistent cache, PostgreSQL history, Agmarknet backfill, monthly chart, filters, and PDF export.</td>
+        </tr>
+        <tr>
+          <td>Smart calendar</td>
+          <td>Follow a preplanned crop activity schedule and see planting options for the selected period.</td>
+          <td>Localized database profiles, crop/year selection, monthly activities, history, and weather-aware context.</td>
+        </tr>
+        <tr>
+          <td>Disease detection</td>
+          <td>Upload a leaf image and receive a probable crop/condition plus symptoms, causes, prevention, and cautious nutrient support.</td>
+          <td>10 MB image limit; background-loaded TensorFlow model; 38 classes; localized guidance; detection history and analytics.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="grid-2" style="margin-top:5mm">
+      <div class="card blue">
+        <h3>Access and personalization</h3>
+        <p>Guests can view the feature catalogue. Registration and login use PostgreSQL accounts, hashed passwords, server-side role checks, a language preference, and persistent Flask sessions. Roles are <strong>user</strong> and <strong>admin</strong>.</p>
+      </div>
+      <div class="card amber">
+        <h3>Administration and analytics</h3>
+        <p>Administrators can manage crops, fertilizers, loans, and translations; initialize supporting schemas; and review activity and disease-detection analytics. Public registration cannot grant administrator access.</p>
+      </div>
+    </div>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>3</span></div>
+  </section>
+
+  <section class="page">
+    <div class="kicker">03 · System architecture</div>
+    <h2>How the major parts work together</h2>
+
+    <div class="architecture">
+      <div class="arch-column">
+        <div class="arch-box">
+          <h3>Farmer browser</h3>
+          <p>HTML5, CSS3, vanilla JavaScript, client-side routing, responsive UI, English/Hindi/Marathi text.</p>
+        </div>
+        <div class="arch-box">
+          <h3>Administrator browser</h3>
+          <p>Server-rendered management pages plus analytics and translation tools.</p>
+        </div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="arch-column">
+        <div class="arch-box core">
+          <h3>Flask application</h3>
+          <p>Authentication, sessions, REST-style JSON endpoints, form actions, localization, validation, CLI maintenance commands, and static assets.</p>
+        </div>
+        <div class="arch-box core">
+          <h3>Application services</h3>
+          <p>Calendar generation, market-price normalization and caching, translations, analytics, disease guidance, and model runtime.</p>
+        </div>
+      </div>
+      <div class="arrow">↔</div>
+      <div class="arch-column">
+        <div class="arch-box">
+          <h3>PostgreSQL</h3>
+          <p>Users, catalogs, translations, calendar profiles, market history, farm activity, and detection history.</p>
+        </div>
+        <div class="arch-box">
+          <h3>TensorFlow model</h3>
+          <p>Bundled Keras classifier and class map, preloaded in a background thread.</p>
+        </div>
+      </div>
+    </div>
+
+    <h3>External data paths</h3>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Open-Meteo</h3>
+        <p>The browser requests geocoding and weather forecasts directly. Reverse geocoding uses BigDataCloud for GPS-derived place labels.</p>
+      </div>
+      <div class="card">
+        <h3>MSAMB</h3>
+        <p>The Flask service fetches the Maharashtra State Agricultural Marketing Board daily report, normalizes rows, caches the response, and stores history.</p>
+      </div>
+      <div class="card">
+        <h3>Agmarknet</h3>
+        <p>A CLI backfill retrieves missing Maharashtra history without replacing dates already populated by richer MSAMB records.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:5mm">Example: live market-price flow</h3>
+    <div class="flow">
+      <div>Authenticated farmer opens Market Price.</div>
+      <div>Flask checks the runtime/disk cache and source freshness.</div>
+      <div>MSAMB data is normalized and synchronized to PostgreSQL.</div>
+      <div>Saved history is merged, deduplicated, and localized.</div>
+      <div>The browser filters, charts, incrementally renders, or exports the result.</div>
+    </div>
+
+    <div class="callout">
+      <strong>Background work.</strong> Market snapshots are synchronized hourly by default,
+      guarded with a PostgreSQL advisory lock. The disease model is also warmed when the
+      Flask worker starts so the first upload does not pay the full model-loading cost.
+    </div>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>4</span></div>
+  </section>
+
+  <section class="page">
+    <div class="kicker">04 · Technology and data</div>
+    <h2>Implementation stack</h2>
+
+    <dl class="stack-list">
+      <dt>Frontend</dt><dd>HTML5, CSS3, and vanilla JavaScript; client-side routing and modular scripts for pages, localization, weather, calendar, market prices, and admin analytics.</dd>
+      <dt>Backend</dt><dd>Python and Flask, with Werkzeug password hashing and upload helpers.</dd>
+      <dt>Database</dt><dd>PostgreSQL through <code>psycopg2</code>; lazy request connections plus independent worker connections.</dd>
+      <dt>Machine learning</dt><dd>TensorFlow/Keras model; NumPy and Pillow for image processing.</dd>
+      <dt>Integrations</dt><dd>Open-Meteo, BigDataCloud reverse geocoding, MSAMB daily reports, and Agmarknet history.</dd>
+      <dt>HTTP/data</dt><dd>Flask JSON responses, gzip support, <code>requests</code> for Agmarknet, and Python URL libraries for MSAMB.</dd>
+      <dt>Operations</dt><dd>Flask CLI commands for database checks, admin roles, translations, calendar, analytics, and market history.</dd>
+    </dl>
+
+    <div class="grid-2" style="margin-top:5mm">
+      <div class="card tint">
+        <h3>Disease-model snapshot</h3>
+        <table class="plain-table">
+          <tbody>
+            <tr><td><strong>Training source</strong></td><td>PlantVillage raw/color</td></tr>
+            <tr><td><strong>Input size</strong></td><td>160 × 160 pixels</td></tr>
+            <tr><td><strong>Classes</strong></td><td>38 crop/condition labels</td></tr>
+            <tr><td><strong>Training recorded</strong></td><td>1 head epoch; no fine-tuning epoch</td></tr>
+            <tr><td><strong>Validation accuracy</strong></td><td>87.49%</td></tr>
+            <tr><td><strong>Validation top-3</strong></td><td>98.09%</td></tr>
+            <tr><td><strong>Runtime artifact</strong></td><td>10.2 MB Keras model</td></tr>
+          </tbody>
+        </table>
+        <p class="small" style="margin-top:3mm">These figures come from the bundled training report. They are not independent field validation and should not be interpreted as diagnostic performance in real farms.</p>
+      </div>
+      <div class="card">
+        <h3>Localization model</h3>
+        <p>The interface supports <strong>English (en)</strong>, <strong>Hindi (hi)</strong>, and <strong>Marathi (mr)</strong>. Static interface text lives in the frontend i18n module, while catalog and calendar fields can be translated through database tables and administrator tools.</p>
+        <p>Market crop, committee, unit, and grade names are normalized before localization so filters and charts can combine records written in different source languages.</p>
+        <div>
+          <span class="badge">English</span>
+          <span class="badge">हिन्दी</span>
+          <span class="badge">मराठी</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Agronomic safety.</strong> Disease guidance deliberately avoids presenting
+      fertilizer as a cure for fungal, bacterial, viral, or mite damage. Serious or uncertain
+      field problems should be confirmed with a qualified local agricultural expert.
+    </div>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>5</span></div>
+  </section>
+
+  <section class="page">
+    <div class="kicker">05 · Setup and operation</div>
+    <h2>Local development workflow</h2>
+    <div class="grid-2">
+      <div>
+        <h3>Prerequisites</h3>
+        <ul>
+          <li>Python environment compatible with the listed dependencies</li>
+          <li>PostgreSQL server and an application database</li>
+          <li>Network access for live weather and market information</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Python dependencies</h3>
+        <p>
+          <span class="badge">Flask</span><span class="badge">psycopg2-binary</span>
+          <span class="badge">TensorFlow</span><span class="badge">NumPy</span>
+          <span class="badge">Pillow</span><span class="badge">requests</span>
+        </p>
+      </div>
+    </div>
+
+    <h3>1. Create the environment and install packages</h3>
+    <div class="code-block">python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt</div>
+
+    <h3>2. Configure secrets and PostgreSQL</h3>
+    <div class="code-block">$env:SECRET_KEY = "replace-with-a-long-random-secret"
+$env:DB_HOST = "localhost"
+$env:DB_PORT = "5432"
+$env:DB_NAME = "AgriHelper"
+$env:DB_USER = "postgres"
+$env:DB_PASSWORD = "your-postgresql-password"
+python -m flask --app app check-db</div>
+    <p class="small">A hosted PostgreSQL instance can be supplied through <code>DATABASE_URL</code> instead of the individual <code>DB_*</code> values.</p>
+
+    <h3>3. Initialize additive feature tables and seed translations</h3>
+    <div class="code-block">python -m flask --app app init-translations
+python -m flask --app app seed-crop-translations
+python -m flask --app app seed-fertilizer-translations
+python -m flask --app app seed-loan-translations
+python -m flask --app app init-calendar
+python -m flask --app app init-market-history
+python -m flask --app app init-analytics</div>
+
+    <h3>4. Run and verify</h3>
+    <div class="code-block">python -m flask --app app run --debug
+python -m unittest discover -v -p "test_*.py"</div>
+
+    <div class="card amber">
+      <h3>Database provisioning gap</h3>
+      <p>The repository includes schemas for translations, calendar, market history, and analytics, but it does not contain one complete baseline migration for the core <code>users</code>, <code>crops</code>, <code>fertilizers</code>, and <code>loans</code> tables. A reproducible deployment should add a versioned baseline migration and seed process.</p>
+    </div>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>6</span></div>
+  </section>
+
+  <section class="page">
+    <div class="kicker">06 · Quality, security and limitations</div>
+    <h2>What is verified—and what should improve</h2>
+
+    <div class="grid-2">
+      <div class="card tint">
+        <h3>Verified on 17 December 2026</h3>
+        <p><strong>20 of 20 automated tests passed</strong> in the repository virtual environment.</p>
+        <ul>
+          <li>Disease guidance completeness and safe fertilizer wording</li>
+          <li>Fertilizer-image mapping and fallback assets</li>
+          <li>Guest/authenticated session behavior</li>
+          <li>MSAMB/Agmarknet normalization, history merging, and chart aliases</li>
+        </ul>
+        <p class="small">This is a focused unit test suite, not full end-to-end, accessibility, load, security, or browser-compatibility certification.</p>
+      </div>
+      <div class="card">
+        <h3>Positive controls already present</h3>
+        <ul>
+          <li>Password hashing via Werkzeug</li>
+          <li>HTTP-only, SameSite=Lax session cookies</li>
+          <li>Role checks and no admin role through public registration</li>
+          <li>10 MB upload limit and permitted image extensions</li>
+          <li>Parameterized SQL in reviewed routes</li>
+          <li>Fallback behavior for stale market data</li>
+          <li>Conservative, source-maintained disease guidance</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin-top:5mm">Priority risks and recommendations</h3>
+    <div class="risk-list">
+      <div class="level high">High</div>
+      <div><strong>Remove unsafe defaults.</strong> The application currently falls back to <code>secret123</code> for the Flask secret and <code>root</code> for the database password. Production startup should fail when secrets are missing.</div>
+      <div class="level high">High</div>
+      <div><strong>Add CSRF protection.</strong> State-changing forms and authenticated POST endpoints should use CSRF tokens and consistent authorization checks.</div>
+      <div class="level high">High</div>
+      <div><strong>Validate outside PlantVillage.</strong> Controlled-background validation does not establish real-field reliability. Collect representative farm images, measure per-class precision/recall, and define an abstention threshold.</div>
+      <div class="level medium">Medium</div>
+      <div><strong>Shorten and secure sessions.</strong> The default lifetime is 3,650 days. Use secure cookies over HTTPS, a shorter lifetime, rotation, and explicit re-authentication for admin actions.</div>
+      <div class="level medium">Medium</div>
+      <div><strong>Create production deployment assets.</strong> Add a WSGI server configuration, reverse-proxy guidance, structured logs, health checks, backups, migrations, and dependency pinning.</div>
+      <div class="level medium">Medium</div>
+      <div><strong>Harden uploads.</strong> Decode and validate file content, consider malware scanning, rate limiting, privacy/retention rules, and model-abuse protections.</div>
+      <div class="level low">Lower</div>
+      <div><strong>Keep documentation aligned.</strong> Older documents mention a frontend-only app and OpenWeatherMap/Open-Meteo inconsistently. Treat current code and tested behavior as the source of truth.</div>
+    </div>
+
+    <div class="callout">
+      <strong>External availability.</strong> Weather, reverse geocoding, MSAMB, and Agmarknet
+      are third-party dependencies. Production UX should clearly identify stale or unavailable
+      data and avoid presenting advisory information as a guarantee.
+    </div>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>7</span></div>
+  </section>
+
+  <section class="page">
+    <div class="kicker">07 · Roadmap and source notes</div>
+    <h2>Recommended path toward release</h2>
+    <div class="grid-3">
+      <div class="card">
+        <h3>1 · Reproducible foundation</h3>
+        <ul>
+          <li>Baseline database migration</li>
+          <li>Locked dependency versions</li>
+          <li>Environment validation</li>
+          <li>CI test execution</li>
+          <li>Updated README and runbook</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>2 · Secure pilot</h3>
+        <ul>
+          <li>CSRF and rate limiting</li>
+          <li>HTTPS-only secure cookies</li>
+          <li>Audit logging and backups</li>
+          <li>Accessibility review</li>
+          <li>Small supervised user pilot</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>3 · Evidence-led scale</h3>
+        <ul>
+          <li>Field disease-model evaluation</li>
+          <li>Regional content governance</li>
+          <li>Monitoring and alerting</li>
+          <li>Offline/low-bandwidth design</li>
+          <li>Measured farmer outcomes</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin-top:6mm">Repository sources reviewed</h3>
+    <p class="small">This report summarizes the repository as it existed in the supplied workspace. Key sources include:</p>
+    <ul class="source-list">
+      <li><code>README.md</code> — overview and operational notes</li>
+      <li><code>PROJECT_DETAILS.md</code> — earlier project narrative</li>
+      <li><code>app.py</code> — Flask routes, authentication, APIs, CLI, and admin behavior</li>
+      <li><code>js/app.js</code>, <code>js/pages.js</code> — SPA routing and page composition</li>
+      <li><code>js/weather.js</code> — Open-Meteo and location integrations</li>
+      <li><code>js/calendar.js</code> — calendar user experience</li>
+      <li><code>js/market-prices.js</code> — price filters, chart, rendering, and PDF action</li>
+      <li><code>market_price_service.py</code> — MSAMB/Agmarknet ingestion and caching</li>
+      <li><code>calendar_service.py</code> — calendar construction</li>
+      <li><code>translation_service.py</code> — supported languages and localized fields</li>
+      <li><code>disease_model_runtime.py</code>, <code>predict.py</code> — model lifecycle and inference</li>
+      <li><code>disease_guidance.py</code> — localized, conservative recommendations</li>
+      <li><code>models/disease_training_report.json</code> — recorded model metrics</li>
+      <li><code>requirements.txt</code> — Python runtime dependencies</li>
+      <li><code>test_*.py</code> — focused automated verification</li>
+      <li><code>*.sql</code> — additive feature schemas and seed data</li>
+    </ul>
+
+    <div class="card tint" style="margin-top:6mm">
+      <h3>Project identity</h3>
+      <p><strong>Name:</strong> AgriHelper — Smart Crop &amp; Farming Assistant<br>
+      <strong>Hackathon:</strong> HT-001Farmxcell<br>
+      <strong>Repository:</strong> github.com/vaishnavikale1246-cyber/HT-001Farmxcell<br>
+      <strong>Positioning:</strong> farmer-focused decision-support and information platform</p>
+    </div>
+
+    <p class="small" style="margin-top:5mm">
+      This document is a technical and product summary, not agronomic, medical, legal,
+      financial, or investment advice. Live prices and weather remain subject to their source systems.
+    </p>
+    <div class="footer"><span>AgriHelper · Project Information</span><span>8</span></div>
+  </section>
+</body>
+</html>

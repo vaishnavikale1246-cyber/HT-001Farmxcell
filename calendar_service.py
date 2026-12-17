@@ -3,6 +3,7 @@
 from calendar import monthrange
 from datetime import date, timedelta
 
+from calendar_localization import localize_activity, localize_region, localize_risk
 from translation_service import apply_record_translations, fetch_translation_map
 
 
@@ -215,14 +216,28 @@ def build_crop_calendar(db_cursor, crop_id, plan_year, language='en'):
             end = sowing_date + timedelta(days=row[4])
             if end.year < plan_year or start.year > plan_year:
                 continue
+            activity_fallback = localize_activity(language, row[1], row[2], row[7]) or {}
             item = {
-                "type": translated(activity_translations, row[0], 'activity_type', row[1]),
-                "stage": translated(activity_translations, row[0], 'growth_stage', row[2]),
-                "title": translated(activity_translations, row[0], 'title', row[5]),
-                "guidance": translated(activity_translations, row[0], 'guidance', row[6]),
+                "type": translated(
+                    activity_translations, row[0], 'activity_type',
+                    activity_fallback.get('type', row[1]),
+                ),
+                "stage": translated(
+                    activity_translations, row[0], 'growth_stage',
+                    activity_fallback.get('stage', row[2]),
+                ),
+                "title": translated(
+                    activity_translations, row[0], 'title',
+                    activity_fallback.get('title', row[5]),
+                ),
+                "guidance": translated(
+                    activity_translations, row[0], 'guidance',
+                    activity_fallback.get('guidance', row[6]),
+                ),
                 "priority": row[7],
                 "priorityLabel": translated(
-                    activity_translations, row[0], 'priority', row[7]
+                    activity_translations, row[0], 'priority',
+                    activity_fallback.get('priority', row[7]),
                 ),
                 "startDate": start.isoformat(),
                 "endDate": end.isoformat(),
@@ -242,6 +257,7 @@ def build_crop_calendar(db_cursor, crop_id, plan_year, language='en'):
             end = sowing_date + timedelta(days=row[3])
             if end.year < plan_year or start.year > plan_year:
                 continue
+            risk_fallback = localize_risk(language, row[1]) or {}
             translated_precautions = risk_translations.get((row[0], 'precautions'))
             precautions = (
                 [
@@ -250,16 +266,29 @@ def build_crop_calendar(db_cursor, crop_id, plan_year, language='en'):
                     if item.strip()
                 ]
                 if translated_precautions
-                else list(row[7])
+                else risk_fallback.get('precautions', list(row[7]))
             )
             risk = {
-                "disease": translated(risk_translations, row[0], 'disease_name', row[1]),
-                "level": translated(risk_translations, row[0], 'risk_level', row[4]),
-                "conditions": translated(risk_translations, row[0], 'trigger_conditions', row[5]),
-                "symptoms": translated(risk_translations, row[0], 'symptoms', row[6]),
+                "disease": translated(
+                    risk_translations, row[0], 'disease_name',
+                    risk_fallback.get('disease', row[1]),
+                ),
+                "level": translated(
+                    risk_translations, row[0], 'risk_level',
+                    risk_fallback.get('level', row[4]),
+                ),
+                "conditions": translated(
+                    risk_translations, row[0], 'trigger_conditions',
+                    risk_fallback.get('conditions', row[5]),
+                ),
+                "symptoms": translated(
+                    risk_translations, row[0], 'symptoms',
+                    risk_fallback.get('symptoms', row[6]),
+                ),
                 "precautions": precautions,
                 "monitoringFrequency": translated(
-                    risk_translations, row[0], 'monitoring_frequency', row[8]
+                    risk_translations, row[0], 'monitoring_frequency',
+                    risk_fallback.get('monitoring_frequency', row[8]),
                 ),
                 "startDate": start.isoformat(),
                 "endDate": end.isoformat(),
@@ -276,7 +305,10 @@ def build_crop_calendar(db_cursor, crop_id, plan_year, language='en'):
         "year": plan_year,
         "crop": crop,
         "profile": {
-            "region": translated(profile_translations, profile_id, 'region', profile[9]),
+            "region": translated(
+                profile_translations, profile_id, 'region',
+                localize_region(language) or profile[9],
+            ),
             "durationDays": profile[7],
             "sowingMonths": sowing_months,
             "source": {
